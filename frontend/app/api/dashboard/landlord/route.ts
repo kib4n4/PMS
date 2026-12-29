@@ -4,7 +4,7 @@ import { setAuthCookies } from "@/lib/auth-cookies";
 import { authHeaders, resolveAccessToken, safeJson } from "@/lib/authenticated-backend-fetch";
 
 type Unit = { id: string; label: string; status: "vacant" | "occupied" | "maintenance" };
-type Property = { id: string; name: string; address: string; units: Unit[]; created_at: string };
+type Property = { id: string; name: string; address: string; image_url?: string; units: Unit[]; created_at: string };
 type Payment = {
   id: string;
   invoice_reference: string;
@@ -71,6 +71,14 @@ export async function GET(request: NextRequest) {
       feesMtd,
       openTickets: openTickets.length,
     },
+    properties: properties.map((p) => ({
+      id: p.id,
+      name: p.name,
+      address: p.address,
+      imageUrl: p.image_url || "/images/property_kilimani_heights_1798540828379.jpg",
+      totalUnits: p.units.length,
+      occupiedUnits: p.units.filter((u) => u.status === "occupied").length,
+    })),
     occupancy: { occupied, vacant, maintenance, total: units.length },
     // Per-unit statuses (not just aggregate counts) — feeds the unit
     // tally grid visualization in place of a donut. Previously computed

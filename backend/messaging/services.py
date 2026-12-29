@@ -8,14 +8,15 @@ from typing import Optional
 
 from accounts.models import Role, User
 from accounts.phone import normalize_msisdn
-from billing.models import Invoice, InvoiceStatus
+from billing.models import Invoice, InvoiceStatus, PaymentChannel
 from billing.services import (
     InvoiceAlreadyPaidError,
     LandlordNotReadyError,
-    NoDarajaCredentialError,
+    NoFortPesaCredentialError,
+    PaymentMethodDisabledError,
     initiate_invoice_payment,
 )
-from integrations.daraja import DarajaError
+from integrations.fortpesa import FortPesaError
 from landlords.models import Landlord
 from leasing.models import Lease, LeaseStatus, Tenant
 from properties.models import Property, Unit
@@ -194,6 +195,51 @@ def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
     }
 
 
+def offboard_tenant_for_landlord(landlord: Landlord, phone_or_unit: str) -> dict:
+    """Terminate an active lease via WhatsApp while keeping the Tenant and User
+    records intact in the system for history and future re-leasing.
+
+    Supported format:
+      offboard tenant: +254712345678
+      offboard tenant: A1
+    """
+    identifier = phone_or_unit.strip()
+    if identifier.lower().startswith("offboard tenant:"):
+        identifier = identifier.split(":", 1)[1].strip()
+    if not identifier:
+        raise InvalidOnboardingPayloadError("Provide a tenant phone number or unit label.")
+
+    normalized = normalize_msisdn(identifier) if any(ch.isdigit() for ch in identifier) and len(identifier) >= 9 else ""
+    lease_qs = Lease.objects.select_related("unit", "unit__property", "tenant", "tenant__user").filter(
+        unit__property__landlord=landlord,
+        status=LeaseStatus.ACTIVE,
+    )
+    lease = (
+        lease_qs.filter(tenant__user__phone_number=normalized).first()
+        if normalized
+        else lease_qs.filter(unit__label__iexact=identifier).first()
+    )
+    if lease is None:
+        return {"ok": False, "reason": "no_active_lease"}
+
+    lease.status = LeaseStatus.TERMINATED
+    lease.save(update_fields=["status"])
+
+    unit = lease.unit
+    unit.status = "vacant"
+    unit.save(update_fields=["status"])
+
+    return {
+        "ok": True,
+        "lease_id": str(lease.id),
+        "tenant_id": str(lease.tenant_id),
+        "tenant_name": lease.tenant.full_name,
+        "unit_label": unit.label,
+        "property_name": unit.property.name,
+        "user_retained": True,
+    }
+
+
 def find_active_lease_for_tenant(tenant: Tenant) -> Optional[Lease]:
     return (
         Lease.objects.filter(tenant=tenant, status=LeaseStatus.ACTIVE)
@@ -258,19 +304,11 @@ def find_open_invoice_for_tenant(tenant: Tenant) -> Invoice:
     return invoice
 
 
-def trigger_stk_push_for_tenant(phone_number: str) -> dict:
+def trigger_stk_push_for_tenant(phone_number: str, method: str = PaymentChannel.STK) -> dict:
     """
-    Core of the WhatsApp 'Pay Rent' flow. Resolves the tenant's active
-    lease and open invoice, then delegates to
-    billing.services.initiate_invoice_payment — the SAME path the
-    authenticated API uses, so the STKPushRequest correlation record
-    that /webhooks/mpesa/stk/callback/ depends on always gets written,
-    regardless of which entrypoint triggered the push.
-
-    Returns a plain dict describing the outcome — never raises on the
-    expected "not ready yet" paths (unknown tenant / no lease / no
-    invoice / landlord not onboarded / Daraja request failed) since those
-    are user-facing states the caller needs to message back, not bugs.
+    Core of the WhatsApp 'Pay Rent' / 'Pay Arrears' flow. Resolves the
+    tenant's active lease and open invoice, then delegates to
+    billing.services.initiate_invoice_payment (FortPesa STK Push or Card).
     """
     tenant = find_tenant_by_phone(phone_number)
     if tenant is None:
@@ -284,17 +322,20 @@ def trigger_stk_push_for_tenant(phone_number: str) -> dict:
         return {"ok": False, "reason": "no_open_invoice"}
 
     try:
-        stk_request = initiate_invoice_payment(invoice, phone_number)
-    except (NoDarajaCredentialError, LandlordNotReadyError):
+        payment_req = initiate_invoice_payment(invoice, phone_number, method=method)
+    except (NoFortPesaCredentialError, LandlordNotReadyError, PaymentMethodDisabledError):
         return {"ok": False, "reason": "landlord_not_onboarded", "invoice_id": str(invoice.id)}
     except InvoiceAlreadyPaidError:
         return {"ok": False, "reason": "no_open_invoice", "invoice_id": str(invoice.id)}
-    except DarajaError:
-        logger.exception("STK Push failed for tenant %s invoice %s", tenant.id, invoice.id)
-        return {"ok": False, "reason": "stk_push_failed", "invoice_id": str(invoice.id)}
+    except FortPesaError:
+        logger.exception("FortPesa payment failed for tenant %s invoice %s", tenant.id, invoice.id)
+        return {"ok": False, "reason": "payment_initiation_failed", "invoice_id": str(invoice.id)}
 
     return {
         "ok": True,
+        "method": method,
         "invoice_id": str(invoice.id),
-        "checkout_request_id": stk_request.checkout_request_id,
+        "invoice_reference": invoice.reference,
+        "transaction_uuid": payment_req.checkout_request_id,
+        "checkout_url": payment_req.merchant_request_id if method == PaymentChannel.CARD else "",
     }

@@ -3,7 +3,7 @@
 """
 Resend (https://resend.com) email client — real HTTP calls against
 Resend's REST API. Credentials are DB-driven (credentials app), same
-pattern as Daraja/WhatsApp: rotating the API key is an admin-panel edit,
+pattern as FortPesa/WhatsApp: rotating the API key is an admin-panel edit,
 not a redeploy.
 """
 

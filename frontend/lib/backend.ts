@@ -5,9 +5,14 @@
 // never talks to Django directly, only to these Next.js routes, which
 // hold the JWTs in httpOnly cookies the browser can't read.
 
-const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:8000";
+import { mockBackendFetch } from "@/lib/mock-backend";
+
+const BACKEND_API_URL = process.env.BACKEND_API_URL?.trim();
 
 export async function backendFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (!BACKEND_API_URL) {
+    return mockBackendFetch(path, init);
+  }
   return fetch(`${BACKEND_API_URL}${path}`, {
     ...init,
     headers: {

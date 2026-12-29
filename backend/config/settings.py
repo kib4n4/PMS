@@ -24,21 +24,31 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
+APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
+SECURITY_MIN_SCORE = int(os.environ.get("SECURITY_MIN_SCORE", "10"))
+ENABLE_PUBLIC_API_DOCS = os.environ.get(
+    "ENABLE_PUBLIC_API_DOCS", "false" if IS_PRODUCTION else "true"
+).lower() == "true"
+
 # SECURITY WARNING: keep the secret key used in production secret!
 # In production this MUST come from the secrets manager, never a literal.
 SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY", "django-insecure-dev-only-do-not-use-in-production"
+    "DJANGO_SECRET_KEY",
+    "" if IS_PRODUCTION else "django-insecure-dev-only-do-not-use-in-production",
 )
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() == "true"
+DEBUG = os.environ.get("DJANGO_DEBUG", "false" if IS_PRODUCTION else "true").lower() == "true"
 
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "" if IS_PRODUCTION else "localhost,127.0.0.1,backend").split(",")
+    if h.strip()
+]
 
-# Public HTTPS origin this backend is reachable at — used to build Daraja
-# callback URLs (CallBackURL/ResultURL/QueueTimeOutURL). Safaricom cannot
-# reach localhost, so this MUST be a real public URL in any environment
-# that actually initiates STK Push / B2C payments.
+# Public HTTPS origin this backend is reachable at — used to build FortPesa
+# callback URLs. Must be a real public HTTPS URL in production.
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://api.yourdomain.com")
 
 # Messaging integration feature switches. These allow operators to disable
@@ -96,15 +106,25 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
-        # Session auth stays enabled only for the browsable API / Django
-        # admin — not used by the frontend or external clients.
+        # Session auth stays enabled only for the browsable API / Django admin.
         'rest_framework.authentication.SessionAuthentication',
     ],
+    'DEFAULT_RENDERER_CLASSES': (
+        ['rest_framework.renderers.JSONRenderer']
+        if IS_PRODUCTION
+        else ['rest_framework.renderers.JSONRenderer', 'rest_framework.renderers.BrowsableAPIRenderer']
+    ),
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
-    # 'oauth_token' scope used by api_auth.api_views.TokenEndpointThrottle —
-    # a credential-exchange endpoint with no other rate limit in front of it.
     'DEFAULT_THROTTLE_RATES': {
+        'anon': '30/min',
+        'user': '180/min',
         'oauth_token': '10/min',
+        'login': '8/min',
+        'otp': '5/min',
     },
 }
 
@@ -157,15 +177,41 @@ SIMPLE_JWT = {
 # surface unnecessarily.
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "" if IS_PRODUCTION else "http://localhost:3000").split(",")
     if origin.strip()
 ]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOW_ALL_ORIGINS = False
+
+# --- Hardened HTTP, TLS, Cookie & Upload Security Controls ----------------
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
+
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = IS_PRODUCTION
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = IS_PRODUCTION
+CSRF_TRUSTED_ORIGINS = [
+    origin for origin in CORS_ALLOWED_ORIGINS if origin.startswith("https://")
+]
+
+SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT", "true" if IS_PRODUCTION else "false").lower() == "true"
+SECURE_HSTS_SECONDS = 31536000 if IS_PRODUCTION else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = IS_PRODUCTION
+SECURE_HSTS_PRELOAD = IS_PRODUCTION
+
+DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024  # 5 MB request cap
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 200
 
 # --- Credential encryption ------------------------------------------------
-# Master key for encrypting DB-stored third-party credentials (Daraja,
+# Master key for encrypting DB-stored third-party credentials (FortPesa,
 # WhatsApp, Resend, KRA, ...) at rest — see credentials/fields.py. MUST be
 # a real Fernet key (44-char urlsafe base64) from the environment in any
 # real deployment; the fallback below is dev-only and logged as such by
@@ -266,6 +312,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 12},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -343,7 +390,7 @@ UNFOLD = {
                 "items": [
                     {"title": "Organizations", "icon": "corporate_fare", "link": "/admin/landlords/organization/"},
                     {"title": "Landlords", "icon": "badge", "link": "/admin/landlords/landlord/"},
-                    {"title": "Daraja credentials", "icon": "key", "link": "/admin/landlords/landlorddarajacredential/"},
+                    {"title": "FortPesa credentials", "icon": "key", "link": "/admin/landlords/landlordfortpesacredential/"},
                     {"title": "Properties", "icon": "apartment", "link": "/admin/properties/property/"},
                     {"title": "Units", "icon": "door_front", "link": "/admin/properties/unit/"},
                     {"title": "Tenants", "icon": "person", "link": "/admin/leasing/tenant/"},

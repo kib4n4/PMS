@@ -18,16 +18,12 @@ class PlatformCredentialKey(models.TextChoices):
 
     RESEND_API_KEY = "resend_api_key", "Resend API Key"
     RESEND_FROM_EMAIL = "resend_from_email", "Resend \"From\" Address"
-    PLATFORM_DARAJA_CONSUMER_KEY = "platform_daraja_consumer_key", "Platform Daraja Consumer Key"
-    PLATFORM_DARAJA_CONSUMER_SECRET = "platform_daraja_consumer_secret", "Platform Daraja Consumer Secret"
-    PLATFORM_DARAJA_SHORTCODE = "platform_daraja_shortcode", "Platform Daraja Shortcode"
-    PLATFORM_DARAJA_INITIATOR_CREDENTIAL = (
-        "platform_daraja_initiator_credential", "Platform Daraja Initiator Credential"
+    PLATFORM_FORTPESA_API_KEY = "platform_fortpesa_api_key", "Platform FortPesa API Key"
+    PLATFORM_FORTPESA_CHANNEL_ID = "platform_fortpesa_channel_id", "Platform FortPesa Channel ID"
+    PLATFORM_FORTPESA_WEBHOOK_SECRET = (
+        "platform_fortpesa_webhook_secret", "Platform FortPesa Webhook Secret"
     )
-    PLATFORM_DARAJA_SECURITY_CREDENTIAL = (
-        "platform_daraja_security_credential", "Platform Daraja Security Credential"
-    )
-    PLATFORM_DARAJA_PASSKEY = "platform_daraja_passkey", "Platform Daraja Lipa Na M-Pesa Passkey"
+    PLATFORM_FORTPESA_BASE_URL = "platform_fortpesa_base_url", "Platform FortPesa API Base URL"
     WHATSAPP_ACCESS_TOKEN = "whatsapp_access_token", "WhatsApp Cloud API Access Token"
     WHATSAPP_PHONE_NUMBER_ID = "whatsapp_phone_number_id", "WhatsApp Phone Number ID"
     WHATSAPP_VERIFY_TOKEN = "whatsapp_verify_token", "WhatsApp Webhook Verify Token"

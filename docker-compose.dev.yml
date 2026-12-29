@@ -1,0 +1,38 @@
+# Local development override: hot reload, direct ports, advisory security score.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  backend:
+    environment:
+      APP_ENV: development
+      DJANGO_DEBUG: "true"
+      SECURITY_MIN_SCORE: "0"
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ./backend:/app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: dev
+    environment:
+      APP_ENV: development
+      NODE_ENV: development
+      BACKEND_API_URL: http://backend:8000
+    volumes:
+      - ./frontend:/app/frontend
+      - /app/node_modules
+      - /app/frontend/.next
+    ports:
+      - "127.0.0.1:3000:3000"

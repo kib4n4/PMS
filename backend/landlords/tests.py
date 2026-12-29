@@ -6,14 +6,14 @@ from rest_framework.test import APIClient, APITestCase
 from accounts.models import Role, User
 from audit.models import AuditLog
 
-from .models import Landlord, LandlordDarajaCredential, OnboardingStatus, Organization
+from .models import Landlord, LandlordFortPesaCredential, OnboardingStatus, Organization
 
 
 def _build_landlord(shortcode, onboarding_status):
     org = Organization.objects.create(name=f"Org {shortcode}")
     user = User.objects.create_user(username=f"ll-{shortcode}", role=Role.LANDLORD)
     landlord = Landlord.objects.create(organization=org, user=user, full_name=f"Landlord {shortcode}")
-    LandlordDarajaCredential.objects.create(
+    LandlordFortPesaCredential.objects.create(
         landlord=landlord, shortcode=shortcode, consumer_key="ck", consumer_secret="cs",
         status=onboarding_status,
     )

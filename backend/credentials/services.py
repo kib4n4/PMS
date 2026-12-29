@@ -2,7 +2,7 @@
 
 """
 Read path for DB-driven platform credentials. Every integration client
-(Daraja, WhatsApp, Resend, KRA, ...) resolves its platform-level secrets
+(FortPesa, WhatsApp, Resend, KRA, ...) resolves its platform-level secrets
 through get_platform_credential instead of os.environ, so rotating a key
 is an admin-panel edit, not a redeploy.
 """

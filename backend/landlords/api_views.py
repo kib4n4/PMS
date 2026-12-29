@@ -12,7 +12,7 @@ from accounts.permissions import IsPlatformStaff
 from audit.models import AuditLog
 from maintenance.models import MaintenanceTicket, TicketStatus
 
-from .models import LandlordDarajaCredential, OnboardingStatus
+from .models import LandlordFortPesaCredential, OnboardingStatus
 
 User = get_user_model()
 
@@ -20,7 +20,7 @@ User = get_user_model()
 class _OnboardingQueueItemSerializer(serializers.Serializer):
     landlord_id = serializers.UUIDField()
     landlord_name = serializers.CharField()
-    shortcode = serializers.CharField()
+    channel_id = serializers.IntegerField()
     status = serializers.CharField()
     updated_at = serializers.DateTimeField()
 
@@ -57,8 +57,7 @@ def _group_counts(queryset, field: str) -> dict:
 class AdminOverviewView(APIView):
     """
     GET /api/admin/overview/ — real platform-wide figures for the admin
-    dashboard: every field here maps directly to a queryset, nothing is a
-    placeholder/synthetic metric. Dime-staff-only.
+    dashboard. Makao staff only.
     """
 
     permission_classes = [IsAuthenticated, IsPlatformStaff]
@@ -66,7 +65,7 @@ class AdminOverviewView(APIView):
     @extend_schema(summary="Admin platform overview", responses={200: _AdminOverviewResponseSerializer})
     def get(self, request):
         onboarding_queue = (
-            LandlordDarajaCredential.objects.exclude(status=OnboardingStatus.LIVE)
+            LandlordFortPesaCredential.objects.exclude(status=OnboardingStatus.LIVE)
             .select_related("landlord")
             .order_by("-updated_at")[:20]
         )
@@ -75,10 +74,10 @@ class AdminOverviewView(APIView):
         return Response(
             {
                 "total_users": User.objects.count(),
-                "active_landlords": LandlordDarajaCredential.objects.filter(
+                "active_landlords": LandlordFortPesaCredential.objects.filter(
                     status=OnboardingStatus.LIVE
                 ).count(),
-                "pending_onboarding": LandlordDarajaCredential.objects.exclude(
+                "pending_onboarding": LandlordFortPesaCredential.objects.exclude(
                     status=OnboardingStatus.LIVE
                 ).count(),
                 "open_maintenance_tickets": MaintenanceTicket.objects.exclude(
@@ -86,13 +85,13 @@ class AdminOverviewView(APIView):
                 ).count(),
                 "users_by_role": _group_counts(User.objects.all(), "role"),
                 "landlords_by_onboarding_status": _group_counts(
-                    LandlordDarajaCredential.objects.all(), "status"
+                    LandlordFortPesaCredential.objects.all(), "status"
                 ),
                 "onboarding_queue": [
                     {
                         "landlord_id": c.landlord_id,
                         "landlord_name": c.landlord.full_name,
-                        "shortcode": c.shortcode,
+                        "channel_id": c.channel_id,
                         "status": c.status,
                         "updated_at": c.updated_at,
                     }
@@ -111,3 +110,14 @@ class AdminOverviewView(APIView):
                 ],
             }
         )
+
+
+class AdminSecurityScoreView(APIView):
+    """GET /api/admin/security-score/ — live 10-point security benchmark."""
+
+    permission_classes = [IsAuthenticated, IsPlatformStaff]
+
+    def get(self, request):
+        from accounts.management.commands.security_audit import evaluate_security_score
+
+        return Response(evaluate_security_score())

@@ -1,7 +1,7 @@
 # backend/credentials/fields.py
 
 """
-Field-level encryption for DB-stored third-party credentials (Daraja,
+Field-level encryption for DB-stored third-party credentials (FortPesa,
 WhatsApp, Resend, KRA, ...). Values are encrypted with Fernet before they
 ever reach Postgres, using a master key from CREDENTIAL_ENCRYPTION_KEY.
 This is what makes "database driven" credentials safe to store directly
@@ -17,6 +17,7 @@ import logging
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 
 logger = logging.getLogger(__name__)
@@ -39,12 +40,15 @@ def _get_fernet() -> Fernet:
 
     key = getattr(settings, "CREDENTIAL_ENCRYPTION_KEY", "") or ""
     if not key:
+        if getattr(settings, "IS_PRODUCTION", False) or not settings.DEBUG:
+            raise ImproperlyConfigured(
+                "CREDENTIAL_ENCRYPTION_KEY must be set to a valid 32-byte urlsafe base64 Fernet key in production."
+            )
         if not _warned_dev_key:
             logger.warning(
                 "CREDENTIAL_ENCRYPTION_KEY is not set — using a fixed dev-only "
                 "fallback key. Do not store real credentials until a real key "
-                "is configured; every value encrypted under the fallback is "
-                "unrecoverable once a real key is set."
+                "is configured."
             )
             _warned_dev_key = True
         key = _DEV_ONLY_KEY

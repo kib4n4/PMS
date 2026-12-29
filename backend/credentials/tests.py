@@ -42,9 +42,9 @@ class GetPlatformCredentialServiceTests(TestCase):
 
     def test_returns_stored_value(self):
         PlatformCredential.objects.create(
-            key=PlatformCredentialKey.PLATFORM_DARAJA_SHORTCODE, value="174379"
+            key=PlatformCredentialKey.PLATFORM_FORTPESA_CHANNEL_ID, value="174379"
         )
-        self.assertEqual(get_platform_credential(PlatformCredentialKey.PLATFORM_DARAJA_SHORTCODE), "174379")
+        self.assertEqual(get_platform_credential(PlatformCredentialKey.PLATFORM_FORTPESA_CHANNEL_ID), "174379")
 
     def test_cache_invalidated_on_save(self):
         cred = PlatformCredential.objects.create(

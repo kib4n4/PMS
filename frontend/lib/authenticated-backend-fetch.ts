@@ -1,21 +1,23 @@
 // frontend/lib/authenticated-backend-fetch.ts
-// Server-only. Shared "resolve a valid Bearer token for this request,
-// silently refreshing once via the refresh cookie if the access token has
-// expired" logic — the same dance app/api/auth/me/route.ts already proves
-// out, extracted so the dashboard-data proxy routes below don't each
-// reimplement it. Route handlers call resolveAccessToken() once, then use
-// the returned token for as many backendFetch() calls as they need.
+// Server-only. Resolves a valid Bearer token and caller identity/role for
+// every protected Next.js API route handler, enabling strict server-side RBAC.
 
 import { NextRequest } from "next/server";
 import { backendFetch } from "@/lib/backend";
 import { ACCESS_COOKIE, REFRESH_COOKIE } from "@/lib/auth-cookies";
 
+export type ResolvedUser = {
+  id: string;
+  username: string;
+  role: string;
+  is_super_admin: boolean;
+  first_name?: string;
+  last_name?: string;
+};
+
 export type ResolvedAccessToken = {
   accessToken: string;
-  /** Set only when a refresh actually happened — callers should persist
-   * these onto the response with setAuthCookies() so the browser's cookie
-   * catches up; the resolved accessToken itself is always safe to use for
-   * this request's own backend calls regardless. */
+  user: ResolvedUser | null;
   refreshedTokens: { access: string; refresh: string } | null;
 };
 
@@ -28,7 +30,8 @@ export async function resolveAccessToken(request: NextRequest): Promise<Resolved
     headers: { Authorization: `Bearer ${access}` },
   });
   if (probe.ok) {
-    return { accessToken: access, refreshedTokens: null };
+    const user = (await probe.json().catch(() => null)) as ResolvedUser | null;
+    return { accessToken: access, user, refreshedTokens: null };
   }
   if (probe.status !== 401 || !refresh) {
     return null;
@@ -43,20 +46,31 @@ export async function resolveAccessToken(request: NextRequest): Promise<Resolved
   }
 
   const tokens = await refreshResponse.json();
+  const meAfter = await backendFetch("/api/auth/me/", {
+    headers: { Authorization: `Bearer ${tokens.access}` },
+  });
+  const user = meAfter.ok ? ((await meAfter.json().catch(() => null)) as ResolvedUser | null) : null;
   return {
     accessToken: tokens.access,
+    user,
     refreshedTokens: { access: tokens.access, refresh: tokens.refresh ?? refresh },
   };
+}
+
+export function isStaffOrSuperAdmin(auth: ResolvedAccessToken): boolean {
+  return Boolean(auth.user && (auth.user.is_super_admin || auth.user.role === "admin"));
+}
+
+export function isLandlordOrAdmin(auth: ResolvedAccessToken): boolean {
+  return Boolean(
+    auth.user && (auth.user.is_super_admin || auth.user.role === "admin" || auth.user.role === "landlord"),
+  );
 }
 
 export function authHeaders(accessToken: string): HeadersInit {
   return { Authorization: `Bearer ${accessToken}` };
 }
 
-/** Parses a backendFetch() JSON response, treating a non-2xx or unparsable
- * body as "no data" rather than throwing — dashboard widgets should
- * degrade to an empty state, not crash the whole page, if one backend
- * call fails. */
 export async function safeJson<T>(response: Response, fallback: T): Promise<T> {
   if (!response.ok) return fallback;
   try {

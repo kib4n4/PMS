@@ -11,8 +11,8 @@ from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Role, User
 from billing.models import FeeLedgerEntry, Invoice, Payment
-from integrations.daraja import B2CResult, DarajaError
-from landlords.models import Landlord, LandlordDarajaCredential, Organization
+from integrations.fortpesa import B2CResult, FortPesaError
+from landlords.models import Landlord, LandlordFortPesaCredential, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
 from properties.models import Property, Unit
 
@@ -33,7 +33,7 @@ def _build_landlord_with_payment(shortcode="700100"):
     org = Organization.objects.create(name="Org")
     user = User.objects.create_user(username=f"ll-{shortcode}", role=Role.LANDLORD)
     landlord = Landlord.objects.create(organization=org, user=user, full_name="Landlord X")
-    credential = LandlordDarajaCredential.objects.create(
+    credential = LandlordFortPesaCredential.objects.create(
         landlord=landlord, shortcode=shortcode, consumer_key="ck", consumer_secret="cs", passkey="pk",
     )
     tenant_user = User.objects.create_user(username=f"tenant-{shortcode}", role=Role.TENANT, phone_number=f"+2547{shortcode}")
@@ -63,7 +63,7 @@ def _build_reseller_with_commission(rate_percent=10):
 
 
 class SweepResellerPayoutsTests(TestCase):
-    @patch("partners.tasks.DarajaClient.for_platform")
+    @patch("partners.tasks.FortPesaClient.for_platform")
     def test_creates_sent_disbursement_on_success(self, mock_for_platform):
         mock_client = mock_for_platform.return_value
         mock_client.initiate_b2c_payment.return_value = B2CResult(
@@ -79,10 +79,10 @@ class SweepResellerPayoutsTests(TestCase):
         self.assertEqual(disbursement.mpesa_conversation_id, "conv-r1")
         self.assertEqual(float(disbursement.amount), 50.0)
 
-    @patch("partners.tasks.DarajaClient.for_platform")
-    def test_marks_failed_on_daraja_error(self, mock_for_platform):
+    @patch("partners.tasks.FortPesaClient.for_platform")
+    def test_marks_failed_on_fortpesa_error(self, mock_for_platform):
         mock_client = mock_for_platform.return_value
-        mock_client.initiate_b2c_payment.side_effect = DarajaError("boom")
+        mock_client.initiate_b2c_payment.side_effect = FortPesaError("boom")
         reseller = _build_reseller_with_commission()
 
         from .tasks import sweep_reseller_payouts
@@ -91,7 +91,7 @@ class SweepResellerPayoutsTests(TestCase):
         disbursement = Disbursement.objects.get(reseller=reseller)
         self.assertEqual(disbursement.status, DisbursementStatus.FAILED)
 
-    @patch("partners.tasks.DarajaClient.for_platform")
+    @patch("partners.tasks.FortPesaClient.for_platform")
     def test_no_disbursement_when_nothing_owed(self, mock_for_platform):
         payout_account = PayoutAccount.objects.create(phone_number="+254700777777")
         reseller_user = User.objects.create_user(username="reseller-empty", role=Role.RESELLER)
@@ -102,7 +102,7 @@ class SweepResellerPayoutsTests(TestCase):
 
         self.assertEqual(Disbursement.objects.count(), 0)
 
-    @patch("partners.tasks.DarajaClient.for_platform")
+    @patch("partners.tasks.FortPesaClient.for_platform")
     def test_already_disbursed_entries_excluded_from_next_sweep(self, mock_for_platform):
         mock_client = mock_for_platform.return_value
         mock_client.initiate_b2c_payment.return_value = B2CResult("c1", "o1", "Accepted")

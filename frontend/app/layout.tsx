@@ -32,8 +32,8 @@ const ibmMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Ledger — Dashboard",
-  description: "Property Management System Dashboard",
+  title: "Makao — Property Management & FortPesa Billing",
+  description: "Kenyan property management platform powered by FortPesa STK Push and Card payments, WhatsApp tenant workflows, standardized PDF invoices and receipts, and KRA MRI tax returns.",
 };
 
 export default function RootLayout({

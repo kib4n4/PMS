@@ -13,7 +13,7 @@ from billing.models import Invoice
 from caretakers.models import Caretaker, CaretakerAssignment
 from credentials.models import PlatformCredential, PlatformCredentialKey
 from integrations.whatsapp import WhatsAppError
-from landlords.models import Landlord, LandlordDarajaCredential, OnboardingStatus, Organization
+from landlords.models import Landlord, LandlordFortPesaCredential, OnboardingStatus, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
 from maintenance.models import MaintenanceTicket
 from properties.models import Property, Unit
@@ -32,7 +32,7 @@ def _build_tenant_chain(shortcode="800100", tenant_phone="+254711900001"):
     org = Organization.objects.create(name="Msg Org")
     landlord_user = User.objects.create_user(username=f"ll-{shortcode}", role=Role.LANDLORD)
     landlord = Landlord.objects.create(organization=org, user=landlord_user, full_name="Landlord M")
-    credential = LandlordDarajaCredential.objects.create(
+    credential = LandlordFortPesaCredential.objects.create(
         landlord=landlord, shortcode=shortcode, consumer_key="ck", consumer_secret="cs", passkey="pk",
         status=OnboardingStatus.SANDBOX_TESTING,
     )

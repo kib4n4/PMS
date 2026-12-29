@@ -1,4 +1,4 @@
-# backend/Dockerfile
+# backend/Dockerfile — supports both local dev and hardened production
 
 FROM python:3.12-slim
 
@@ -16,19 +16,19 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Collects django-unfold's (and every app's) static assets for whitenoise
-# to serve — there's no nginx/static-file layer anywhere else in this
-# repo. Safe at build time: it only needs STATIC_ROOT write access, not a
-# real DJANGO_SECRET_KEY/DB connection (both have dev-safe fallbacks —
-# see config/settings.py).
-RUN python manage.py collectstatic --noinput
+# Make startup security-score gate executable and collect static assets
+RUN chmod +x /app/entrypoint.sh \
+    && APP_ENV=development DJANGO_DEBUG=true python manage.py collectstatic --noinput
 
-RUN useradd -m appuser && chown -R appuser /app
+# Dedicated non-root runtime user
+RUN groupadd -r appgroup && useradd -r -g appgroup -m appuser \
+    && chown -R appuser:appgroup /app
 USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-    CMD curl -f http://localhost:8000/healthz/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://localhost:8000/healthz/ || exit 1
 
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "60"]

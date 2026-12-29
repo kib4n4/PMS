@@ -10,8 +10,8 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from accounts.phone import normalize_msisdn
-from integrations.daraja import DarajaClient, DarajaError
-from landlords.models import LandlordDarajaCredential
+from integrations.fortpesa import FortPesaClient, FortPesaError
+from landlords.models import LandlordFortPesaCredential
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +141,8 @@ def ingest_c2b_confirmation(raw_payload: dict):
         return
 
     try:
-        credential = LandlordDarajaCredential.objects.get(shortcode=shortcode)
-    except LandlordDarajaCredential.DoesNotExist:
+        credential = LandlordFortPesaCredential.objects.get(shortcode=shortcode)
+    except LandlordFortPesaCredential.DoesNotExist:
         logger.error("C2B confirmation for unknown shortcode %s", shortcode)
         return
 
@@ -368,12 +368,12 @@ def reconcile_landlord_transactions(landlord_credential_id: str, window_hours: i
     from billing.models import Payment
 
     try:
-        credential = LandlordDarajaCredential.objects.get(id=landlord_credential_id)
-    except LandlordDarajaCredential.DoesNotExist:
+        credential = LandlordFortPesaCredential.objects.get(id=landlord_credential_id)
+    except LandlordFortPesaCredential.DoesNotExist:
         logger.error("reconcile_landlord_transactions: no credential %s", landlord_credential_id)
         return
 
-    client = DarajaClient.for_landlord(credential)
+    client = FortPesaClient.for_landlord(credential)
     window_start = timezone.now() - timezone.timedelta(hours=window_hours)
     recent_payments = Payment.objects.filter(landlord_credential=credential, received_at__gte=window_start)
 
@@ -382,7 +382,7 @@ def reconcile_landlord_transactions(landlord_credential_id: str, window_hours: i
         try:
             client.query_transaction_status(payment.mpesa_transaction_id)
             checked += 1
-        except DarajaError:
+        except FortPesaError:
             logger.exception(
                 "reconcile_landlord_transactions: query failed for payment %s (landlord=%s)",
                 payment.mpesa_transaction_id, credential.landlord,
@@ -397,7 +397,7 @@ def reconcile_landlord_transactions(landlord_credential_id: str, window_hours: i
 @shared_task
 def reconcile_all_landlords():
     """Celery Beat entry point — fans out reconciliation per landlord."""
-    for credential in LandlordDarajaCredential.objects.filter(status="live"):
+    for credential in LandlordFortPesaCredential.objects.filter(status="live"):
         reconcile_landlord_transactions.delay(str(credential.id))
 
 

@@ -20,7 +20,7 @@ OPERATIONAL_APPS = [
 # here; only a real Django superuser can view/edit these in the admin.
 NO_ACCESS_MODELS = {
     ("credentials", "platformcredential"),
-    ("landlords", "landlorddarajacredential"),
+    ("landlords", "landlordfortpesacredential"),
     ("api_auth", "platformapiclient"),
     ("taxes", "landlordkracredential"),
 }

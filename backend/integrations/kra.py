@@ -3,14 +3,14 @@
 """
 Kenya Revenue Authority (KRA) client — STUBBED.
 
-Unlike Safaricom Daraja, KRA has no self-serve public sandbox: real
+Unlike Safaricom FortPesa, KRA has no self-serve public sandbox: real
 access to file Monthly Rental Income (MRI) returns programmatically
 requires KRA-issued API credentials via their iTax / Tax Invoice
 Management System (eTIMS) onboarding process, which is an external
 approval/registration step, not something this codebase can wire up on
 its own. Every method below is a clearly-marked stub returning realistic
 shapes so the rest of the codebase (models, Celery tasks) can be built
-and tested against it now — mirrors how integrations/daraja.py and
+and tested against it now — mirrors how integrations/fortpesa.py and
 integrations/whatsapp.py were built before real Safaricom/Meta access
 existed.
 
@@ -42,7 +42,7 @@ class KRAClient:
         `kra_credential` is a taxes.models.LandlordKRACredential — its
         client_id/client_secret are EncryptedSecretFields, so reading
         them here already returns the decrypted value (DB-driven, same
-        pattern as DarajaClient.for_landlord).
+        pattern as FortPesaClient.for_landlord).
         """
         return cls(
             client_id=kra_credential.client_id,

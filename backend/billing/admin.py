@@ -1,7 +1,7 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin, TabularInline
 
-from integrations.daraja import DarajaError
+from integrations.fortpesa import FortPesaError
 
 from .models import FeeInvoice, FeeInvoiceStatus, FeeLedgerEntry, Invoice, Payment, STKPushRequest
 from .services import NoPhoneNumberError, initiate_fee_invoice_payment
@@ -76,7 +76,7 @@ class FeeInvoiceAdmin(ModelAdmin):
             try:
                 initiate_fee_invoice_payment(fee_invoice)
                 sent += 1
-            except (NoPhoneNumberError, DarajaError) as exc:
+            except (NoPhoneNumberError, FortPesaError) as exc:
                 failed += 1
                 self.message_user(request, f"{fee_invoice.reference}: {exc}", level="error")
         self.message_user(request, f"STK push sent for {sent} fee invoice(s); {failed} failed.")

@@ -12,8 +12,8 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Role, User
-from integrations.daraja import DarajaError, STKPushResult
-from landlords.models import Landlord, LandlordDarajaCredential, OnboardingStatus, Organization
+from integrations.fortpesa import FortPesaError, STKPushResult
+from landlords.models import Landlord, LandlordFortPesaCredential, OnboardingStatus, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
 from partners.models import ReferralCommissionRule, Reseller, PayoutAccount
 from properties.models import Property, Unit
@@ -27,7 +27,7 @@ def _build_lease(rent_amount=10000, shortcode="174379", tenant_phone="+254711000
     org = Organization.objects.create(name="Test Org")
     landlord_user = User.objects.create_user(username=f"landlord-{shortcode}", role=Role.LANDLORD)
     landlord = Landlord.objects.create(organization=org, user=landlord_user, full_name="Jane Landlord")
-    credential = LandlordDarajaCredential.objects.create(
+    credential = LandlordFortPesaCredential.objects.create(
         landlord=landlord,
         shortcode=shortcode,
         consumer_key="ck",
@@ -385,7 +385,7 @@ class FeeInvoicePaymentFlowTests(TestCase):
         fee_invoice.refresh_from_db()
         self.assertEqual(fee_invoice.status, FeeInvoiceStatus.PAID)
 
-    @patch("billing.services.DarajaClient.for_platform")
+    @patch("billing.services.FortPesaClient.for_platform")
     def test_initiate_fee_invoice_payment_uses_landlord_phone_by_default(self, mock_for_platform):
         mock_client = MagicMock()
         mock_client.initiate_stk_push.return_value = STKPushResult(
@@ -562,7 +562,7 @@ class BillingAPIAccessControlTests(APITestCase):
         response = self.client.get(f"/api/billing/invoices/{self.invoice.id}/pdf/")
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    @patch("billing.services.DarajaClient.initiate_stk_push")
+    @patch("billing.services.FortPesaClient.initiate_stk_push")
     def test_initiate_payment_creates_stk_push_request(self, mock_stk):
         mock_stk.return_value = STKPushResult(
             checkout_request_id="ws_CO_TEST", merchant_request_id="mr_test", response_description="Accepted"
@@ -584,9 +584,9 @@ class BillingAPIAccessControlTests(APITestCase):
         response = client.post(f"/api/billing/invoices/{self.invoice.id}/pay/")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @patch("billing.services.DarajaClient.initiate_stk_push")
-    def test_initiate_payment_returns_502_on_daraja_error(self, mock_stk):
-        mock_stk.side_effect = DarajaError("boom")
+    @patch("billing.services.FortPesaClient.initiate_stk_push")
+    def test_initiate_payment_returns_502_on_fortpesa_error(self, mock_stk):
+        mock_stk.side_effect = FortPesaError("boom")
         client = APIClient()
         client.force_authenticate(user=self.lease.tenant.user)
         response = client.post(f"/api/billing/invoices/{self.invoice.id}/pay/")
@@ -673,7 +673,7 @@ class BillingJSONAPITests(APITestCase):
 
 
 class ReconciliationTests(TestCase):
-    @patch("billing.tasks.DarajaClient.for_landlord")
+    @patch("billing.tasks.FortPesaClient.for_landlord")
     def test_reconcile_queries_recent_payments(self, mock_for_landlord):
         mock_client = MagicMock()
         mock_for_landlord.return_value = mock_client

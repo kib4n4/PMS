@@ -3,7 +3,7 @@ import logging
 from celery import shared_task
 from django.db import transaction
 
-from integrations.daraja import DarajaClient, DarajaError
+from integrations.fortpesa import FortPesaClient, FortPesaError
 
 logger = logging.getLogger(__name__)
 
@@ -14,13 +14,13 @@ LOW_FLOAT_ALERT_THRESHOLD = 5000  # KES — placeholder, make configurable in a 
 def sweep_reseller_payouts():
     """
     Scheduled (default monthly) B2C sweep paying each Reseller their
-    accrued referral commission, funded from the PLATFORM's own Daraja
+    accrued referral commission, funded from the PLATFORM's own FortPesa
     app — never from a landlord's paybill or tenant rent directly.
     """
     from billing.models import FeeLedgerEntry
     from partners.models import Disbursement, DisbursementRecipientType, DisbursementStatus, Reseller
 
-    client = DarajaClient.for_platform()
+    client = FortPesaClient.for_platform()
     _check_platform_float(client)
 
     for reseller in Reseller.objects.all():
@@ -51,7 +51,7 @@ def sweep_investor_payouts():
     """
     from partners.models import Disbursement, DisbursementRecipientType, Investor
 
-    client = DarajaClient.for_platform()
+    client = FortPesaClient.for_platform()
     _check_platform_float(client)
 
     for investor in Investor.objects.all():
@@ -73,7 +73,7 @@ def sweep_investor_payouts():
             _send_disbursement(client, disbursement, investor.payout_account.phone_number, remarks="Investor revenue share payout")
 
 
-def _send_disbursement(client: DarajaClient, disbursement, phone_number: str, remarks: str):
+def _send_disbursement(client: FortPesaClient, disbursement, phone_number: str, remarks: str):
     """Fires the B2C request and records the acknowledgment. The actual
     outcome (success/failure) arrives later on /webhooks/mpesa/b2c/result/
     (handle_b2c_result below) — a SENT status here means Safaricom
@@ -84,7 +84,7 @@ def _send_disbursement(client: DarajaClient, disbursement, phone_number: str, re
         result = client.initiate_b2c_payment(
             phone_number=phone_number, amount=str(disbursement.amount), remarks=remarks,
         )
-    except DarajaError:
+    except FortPesaError:
         logger.exception("B2C initiation failed for disbursement %s", disbursement.id)
         disbursement.status = DisbursementStatus.FAILED
         disbursement.save(update_fields=["status"])
@@ -101,7 +101,7 @@ def _compute_revenue_share_amount(agreement) -> float:
     return 0.0
 
 
-def _check_platform_float(client: DarajaClient):
+def _check_platform_float(client: FortPesaClient):
     # TODO(Phase 4+): query the platform's actual B2C-funding account
     # balance and alert admins if below LOW_FLOAT_ALERT_THRESHOLD before
     # attempting any payout in this sweep. Safaricom's Account Balance

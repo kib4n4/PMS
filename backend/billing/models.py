@@ -16,10 +16,13 @@ class InvoiceStatus(models.TextChoices):
 
 
 def _generate_invoice_reference() -> str:
-    # Short, M-Pesa AccountReference-safe (max 20 chars) — used both as
-    # the STK Push AccountReference and to resolve inbound C2B/Paybill
-    # payments back to the right Invoice.
+    # Short, FortPesa account_reference-safe (max 12 chars).
     return f"RENT{secrets.token_hex(4).upper()}"
+
+
+class PaymentChannel(models.TextChoices):
+    STK = "stk", "FortPesa M-Pesa STK Push"
+    CARD = "card", "FortPesa Card Checkout"
 
 
 class Invoice(models.Model):
@@ -106,16 +109,19 @@ class STKPushRequest(models.Model):
         "FeeInvoice", on_delete=models.CASCADE, related_name="stk_push_requests", null=True, blank=True
     )
     landlord_credential = models.ForeignKey(
-        "landlords.LandlordDarajaCredential",
+        "landlords.LandlordFortPesaCredential",
         on_delete=models.CASCADE,
         related_name="stk_push_requests",
         null=True,
         blank=True,
-        help_text="Set for tenant-rent pushes (landlord's own shortcode). Blank for platform-fee pushes.",
+        help_text="Set for tenant-rent pushes (landlord's FortPesa channel). Blank for platform-fee pushes.",
     )
     checkout_request_id = models.CharField(max_length=100, unique=True)
-    merchant_request_id = models.CharField(max_length=100, blank=True)
-    phone_number = models.CharField(max_length=20)
+    merchant_request_id = models.CharField(max_length=255, blank=True)
+    payment_method = models.CharField(
+        max_length=10, choices=PaymentChannel.choices, default=PaymentChannel.STK
+    )
+    phone_number = models.CharField(max_length=20, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(
         max_length=10, choices=STKPushRequestStatus.choices, default=STKPushRequestStatus.PENDING
@@ -143,27 +149,29 @@ class STKPushRequest(models.Model):
 
 class Payment(models.Model):
     """
-    A single M-Pesa C2B receipt landing on a LANDLORD's own shortcode.
-    The platform observes this via a shared webhook discriminated by
-    shortcode — it never holds the funds.
+    A single confirmed FortPesa payment (M-Pesa STK Push or Card checkout)
+    landing on a landlord's FortPesa channel.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name="payments")
     landlord_credential = models.ForeignKey(
-        "landlords.LandlordDarajaCredential",
+        "landlords.LandlordFortPesaCredential",
         on_delete=models.PROTECT,
         related_name="payments",
-        help_text="Which landlord shortcode this payment arrived through",
+        help_text="Which landlord FortPesa channel this payment arrived through",
+    )
+    payment_method = models.CharField(
+        max_length=10, choices=PaymentChannel.choices, default=PaymentChannel.STK
     )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     mpesa_transaction_id = models.CharField(
         max_length=100, unique=True,
-        help_text="Safaricom TransactionID — dedupe key for idempotent ingestion",
+        help_text="FortPesa transaction UUID/reference — dedupe key for idempotent ingestion",
     )
     mpesa_checkout_request_id = models.CharField(max_length=100, blank=True)
     raw_callback_payload = models.JSONField(
-        default=dict, blank=True, help_text="Full C2B confirmation payload, for audit/replay"
+        default=dict, blank=True, help_text="Full FortPesa webhook payload, for audit/replay"
     )
     received_at = models.DateTimeField(auto_now_add=True)
 
@@ -225,10 +233,9 @@ def _generate_fee_invoice_reference() -> str:
 class FeeInvoice(models.Model):
     """
     Periodic bill the platform sends a landlord for accumulated platform
-    fee. Collected via STK Push to the landlord (billing/services.py::
-    initiate_fee_invoice_payment, using DarajaClient.for_platform()) or a
-    manual admin mark-paid fallback — into the PLATFORM's own (separate,
-    single) paybill, never a landlord's own shortcode.
+    fee. Collected via FortPesa STK Push or Card checkout
+    (billing/services.py::initiate_fee_invoice_payment, using
+    FortPesaClient.for_platform()) into the platform's own FortPesa channel.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

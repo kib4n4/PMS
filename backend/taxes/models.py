@@ -18,7 +18,7 @@ class LandlordKRACredential(models.Model):
     Each landlord's own KRA identity + API credentials for filing their
     Monthly Rental Income (MRI) return — DB-driven and encrypted at rest
     (EncryptedSecretField, credentials app), same pattern as
-    LandlordDarajaCredential. The PIN itself is a public-ish tax
+    LandlordFortPesaCredential. The PIN itself is a public-ish tax
     identifier (shown on filings/receipts), not a secret, so it's a
     plain field; the API client id/secret are.
     """

@@ -1,16 +1,7 @@
-# docker-compose.yml
+# Base Docker Compose configuration shared by local dev and production.
 #
-# Single-file deployment for the whole stack: Postgres, Redis, Django
-# (API + Celery worker + Celery beat), and the Next.js frontend.
-#
-#   cp .env.example .env   # fill in the required values
-#   docker compose up --build
-#
-# Ports are published directly (backend on :8000, frontend on :3000) so
-# this is reachable immediately with no extra setup. For a stricter
-# production deployment, put a reverse proxy (Nginx, Caddy, a cloud LB)
-# in front for TLS termination and remove the `ports:` entries below —
-# the services would then only need `expose:`.
+#   Local dev:   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#   Production:  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 services:
   postgres:
@@ -18,16 +9,18 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-pms}
-      POSTGRES_USER: ${POSTGRES_USER:-pms}
+      POSTGRES_DB: ${POSTGRES_DB:-makao}
+      POSTGRES_USER: ${POSTGRES_USER:-makao}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
-      - pms_postgres_data:/var/lib/postgresql/data
+      - makao_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pms}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-makao} -d ${POSTGRES_DB:-makao}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - internal
 
   redis:
     image: redis:7-alpine
@@ -37,10 +30,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - internal
 
-  # One-off: applies migrations, then exits. backend/worker/beat all wait
-  # for this to finish successfully before starting, so migrations never
-  # race against three services trying to apply them simultaneously.
   migrate:
     build: ./backend
     env_file: .env
@@ -50,6 +42,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - internal
 
   backend:
     build: ./backend
@@ -66,13 +60,14 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    ports:
-      - "8000:8000"
+    networks:
+      - internal
+      - edge
 
   worker:
     build: ./backend
     restart: unless-stopped
-    command: celery -A config worker -l info
+    command: celery -A config worker -l info --concurrency=2
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
@@ -85,6 +80,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    networks:
+      - internal
 
   beat:
     build: ./backend
@@ -102,20 +99,30 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    networks:
+      - internal
 
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: runner
     restart: unless-stopped
+    env_file: .env
     environment:
-      # Container-to-container URL — the browser never talks to this
-      # directly, only this Next.js app's own /api/* route handlers do
-      # (see frontend/lib/backend.ts).
       BACKEND_API_URL: http://backend:8000
     depends_on:
       backend:
         condition: service_healthy
-    ports:
-      - "3000:3000"
+    networks:
+      - edge
+
+networks:
+  internal:
+    driver: bridge
+    internal: true
+  edge:
+    driver: bridge
 
 volumes:
-  pms_postgres_data:
+  makao_postgres_data:

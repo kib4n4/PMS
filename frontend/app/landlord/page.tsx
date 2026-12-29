@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { formatKES } from "@/lib/format";
 import { useDashboardData } from "@/lib/use-dashboard-data";
@@ -18,6 +19,14 @@ type PaymentRow = { id: string; tenant: string; unit: string; amount: number; da
 type TicketRow = { id: string; unit: string; category: string; status: string; caretaker: string };
 type MonthPoint = { month: string; rent: number; fees: number };
 type UnitStatus = "vacant" | "occupied" | "maintenance";
+type PropertySummary = {
+  id: string;
+  name: string;
+  address: string;
+  imageUrl: string;
+  totalUnits: number;
+  occupiedUnits: number;
+};
 
 type LandlordDashboardData = {
   kpis: {
@@ -28,6 +37,7 @@ type LandlordDashboardData = {
     feesMtd: number;
     openTickets: number;
   };
+  properties?: PropertySummary[];
   occupancy: { occupied: number; vacant: number; maintenance: number; total: number };
   unitStatuses: UnitStatus[];
   monthlyData: MonthPoint[];
@@ -36,19 +46,22 @@ type LandlordDashboardData = {
 };
 
 const landlordActions: RoleAction[] = [
-  { label: "Add property", href: "/landlord/properties/new", variant: "primary" },
-  { label: "Add unit", href: "/landlord/units/new", variant: "secondary" },
-  { label: "Create lease", href: "/landlord/leases/new", variant: "secondary" },
-  { label: "Send reminders", href: "/landlord/reminders", variant: "secondary" },
+  { label: "Invoices & PDF", href: "/landlord/invoices", variant: "primary" },
+  { label: "WhatsApp Flows", href: "/landlord/whatsapp", variant: "secondary" },
+  { label: "KRA Returns", href: "/landlord/kra", variant: "secondary" },
+  { label: "Add property", href: "/landlord/properties/new", variant: "secondary" },
+  { label: "Add unit", href: "/landlord/units/new", variant: "ghost" },
+  { label: "Create lease", href: "/landlord/leases/new", variant: "ghost" },
+  { label: "Send reminders", href: "/landlord/reminders", variant: "ghost" },
   { label: "Maintenance queue", href: "/landlord/maintenance", variant: "ghost" },
 ];
 
-const statusPill: Record<string, string> = {
-  open: "bg-rust-100 text-rust-800",
-  assigned: "bg-amber-100 text-amber-800",
-  in_progress: "bg-amber-100 text-amber-800",
-  resolved: "bg-teal-100 text-teal-800",
-  reopened: "bg-rust-100 text-rust-800",
+const statusText: Record<string, string> = {
+  open: "text-rust-700 font-medium",
+  assigned: "text-gold-700 font-medium",
+  in_progress: "text-gold-700 font-medium",
+  resolved: "text-teal-700 font-medium",
+  reopened: "text-rust-700 font-medium",
 };
 
 export default function LandlordDashboard() {
@@ -57,10 +70,12 @@ export default function LandlordDashboard() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-4">
           <div>
             <h1 className="font-serif text-[28px] font-medium text-ink-900">Landlord Dashboard</h1>
-            <p className="mt-1 text-sm text-ink-600">Overview of your properties, tenants, and revenue.</p>
+            <p className="mt-1 text-sm text-ink-600">
+              Manage Nairobi properties, FortPesa STK &amp; Card collections, WhatsApp tenant flows, and KRA MRI returns.
+            </p>
           </div>
           <RoleActionBar actions={landlordActions} />
         </div>
@@ -82,7 +97,7 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
             variant="hero"
             title="Revenue this month"
             value={formatKES(data.kpis.revenueMtd)}
-            subtitle={`Platform fee: ${formatKES(data.kpis.feesMtd)} stamped`}
+            subtitle={`Platform fee: ${formatKES(data.kpis.feesMtd)} via FortPesa (5%)`}
             accent="emerald"
             icon={<TrendingUpIcon className="h-6 w-6" />}
           />
@@ -103,12 +118,56 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
         <KPICard title="Open tickets" value={data.kpis.openTickets} accent="rose" icon={<WrenchIcon className="h-6 w-6" />} />
       </div>
 
+      {data.properties && data.properties.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif text-lg font-medium text-ink-900">Your Properties</h2>
+            <Link href="/landlord/leases/new" className="text-xs font-medium text-teal-700 hover:underline">
+              Onboard or offboard tenants
+            </Link>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {data.properties.map((prop) => {
+              const rate = prop.totalUnits > 0 ? Math.round((prop.occupiedUnits / prop.totalUnits) * 100) : 0;
+              return (
+                <div
+                  key={prop.id}
+                  className="overflow-hidden rounded-lg border border-border bg-white transition-shadow hover:shadow-md"
+                >
+                  <div className="relative h-44 w-full overflow-hidden bg-mist-100">
+                    <img
+                      src={prop.imageUrl}
+                      alt={prop.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <div className="p-4">
+                    <h3 className="font-serif text-base font-medium text-ink-900">{prop.name}</h3>
+                    <p className="mt-0.5 text-xs text-ink-500">{prop.address}</p>
+                    <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-xs">
+                      <span className="text-ink-600">
+                        <strong className="font-mono font-medium tabular-nums text-ink-900">
+                          {prop.occupiedUnits}/{prop.totalUnits}
+                        </strong>{" "}
+                        occupied
+                      </span>
+                      <span className="font-mono font-medium tabular-nums text-teal-700">{rate}%</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <DashedRule />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <ChartCard
           title="Revenue vs Platform Fees"
-          description="Monthly — the fee is the thin cap, a small slice of rent collected"
+          description="Monthly FortPesa rent collected and 5% platform fee slice"
           className="lg:col-span-2"
         >
           <RevenueChart data={data.monthlyData} />
@@ -121,10 +180,10 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
       <DashedRule />
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <ChartCard title="Recent Payments">
+        <ChartCard title="Recent FortPesa Payments">
           <DataTable
             columns={[
-              { key: "id", header: "Txn ID" },
+              { key: "id", header: "Ref" },
               { key: "tenant", header: "Tenant" },
               { key: "unit", header: "Unit" },
               { key: "amount", header: "Amount", render: (row: PaymentRow) => formatKES(row.amount) },
@@ -133,6 +192,11 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
             data={data.recentPayments}
             empty={<p className="text-sm">No payments recorded yet.</p>}
           />
+          <div className="mt-3 border-t border-border pt-3 text-right">
+            <Link href="/landlord/invoices" className="text-xs font-medium text-teal-700 hover:underline">
+              Open invoices &amp; receipt PDFs
+            </Link>
+          </div>
         </ChartCard>
 
         <ChartCard title="Maintenance Tickets">
@@ -145,12 +209,7 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
                 key: "status",
                 header: "Status",
                 render: (row: TicketRow) => (
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize",
-                      statusPill[row.status] ?? "bg-mist-100/70 text-ink-700"
-                    )}
-                  >
+                  <span className={cn("text-xs capitalize", statusText[row.status] ?? "text-ink-700")}>
                     {row.status.replace("_", " ")}
                   </span>
                 ),
@@ -160,6 +219,11 @@ function LandlordDashboardBody({ data }: { data: LandlordDashboardData }) {
             data={data.maintenanceTickets}
             empty={<p className="text-sm">No maintenance tickets yet.</p>}
           />
+          <div className="mt-3 border-t border-border pt-3 text-right">
+            <Link href="/landlord/maintenance" className="text-xs font-medium text-teal-700 hover:underline">
+              Manage maintenance queue
+            </Link>
+          </div>
         </ChartCard>
       </div>
     </>
@@ -228,11 +292,7 @@ function UnitTally({ statuses, occupancy }: { statuses: UnitStatus[]; occupancy:
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-8 gap-1.5 sm:grid-cols-10">
         {statuses.map((status, i) => (
-          <span
-            key={i}
-            title={status}
-            className={cn("aspect-square rounded-[2px]", statusColor[status])}
-          />
+          <span key={i} title={status} className={cn("aspect-square rounded-[2px]", statusColor[status])} />
         ))}
       </div>
       <div className="flex flex-col gap-2 text-sm">

@@ -2,7 +2,7 @@
 
 Status: reflects what's actually wired and working in the codebase today.
 Every endpoint below is live — there are no remaining stubs at the HTTP
-layer. (Real Daraja/WhatsApp *credentials* are a per-deployment secrets
+layer. (Real FortPesa/WhatsApp *credentials* are a per-deployment secrets
 step, not a code gap — see `README.md`.)
 
 Full interactive documentation (request/response schemas, try-it-out) is
@@ -46,7 +46,7 @@ auto-generated and publicly reachable, no login required:
   `/admin/` — view/add/change on operational models, no delete on
   financial records (`Payment`, `FeeLedgerEntry`, `Disbursement`), zero
   access to anything secret-bearing (`PlatformCredential`,
-  `LandlordDarajaCredential`, `LandlordKRACredential`, `PlatformApiClient`
+  `LandlordFortPesaCredential`, `LandlordKRACredential`, `PlatformApiClient`
   — superuser-only).
 
 ## Landlord — tenant management (`/api/landlord/tenants/...`)

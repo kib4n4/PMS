@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 const ACCESS_COOKIE = "pms_access";
 
-// Route-level RBAC gate — the real enforcement lives in DRF permission
-// classes (accounts/permissions.py); this is the UX layer that stops a
-// wrong-role user from ever rendering someone else's dashboard. Super
-// admin (is_super_admin claim) always passes every check.
+// Route-level RBAC gate — real authorization enforcement lives in server API
+// route handlers and DRF permission classes; this prevents wrong-role or
+// expired sessions from rendering protected dashboards.
 const ROLE_ROUTES: Record<string, string[] | "super_admin_only"> = {
   "/landlord": ["landlord"],
   "/reseller": ["reseller"],
@@ -14,15 +13,25 @@ const ROLE_ROUTES: Record<string, string[] | "super_admin_only"> = {
   "/admin": "super_admin_only",
 };
 
-type JwtPayload = { role?: string; is_super_admin?: boolean };
+type JwtPayload = {
+  role?: string;
+  is_super_admin?: boolean;
+  token_type?: string;
+  exp?: number;
+};
 
 function decodeJwtPayload(token: string): JwtPayload | null {
   try {
-    const [, payload] = token.split(".");
-    if (!payload) return null;
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
-    return JSON.parse(atob(padded));
+    const payload = JSON.parse(atob(padded)) as JwtPayload;
+    if (payload.token_type && payload.token_type !== "access") return null;
+    if (typeof payload.exp !== "number" || payload.exp <= Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return payload;
   } catch {
     return null;
   }

@@ -9,9 +9,9 @@ from django.test import TestCase, override_settings
 
 from accounts.models import Role, User
 from credentials.models import PlatformCredential, PlatformCredentialKey
-from landlords.models import Landlord, LandlordDarajaCredential, Organization
+from landlords.models import Landlord, LandlordFortPesaCredential, Organization
 
-from .daraja import DarajaClient, DarajaError, _TOKEN_CACHE
+from .fortpesa import FortPesaClient, FortPesaError, _TOKEN_CACHE
 from .resend_client import EmailAttachment, ResendClient, ResendError
 from .twilio import TwilioClient
 from .whatsapp import WhatsAppClient, WhatsAppError
@@ -51,17 +51,17 @@ class TwilioSignatureTests(TestCase):
         )
 
 
-class DarajaClientFactoryTests(TestCase):
+class FortPesaClientFactoryTests(TestCase):
     def test_for_landlord_reads_decrypted_fields(self):
         org = Organization.objects.create(name="Org")
         user = User.objects.create_user(username="ll1", role=Role.LANDLORD)
         landlord = Landlord.objects.create(organization=org, user=user, full_name="L")
-        credential = LandlordDarajaCredential.objects.create(
+        credential = LandlordFortPesaCredential.objects.create(
             landlord=landlord, shortcode="123456", environment="sandbox",
             consumer_key="ck-value", consumer_secret="cs-value", passkey="pk-value",
             initiator_credential="init-value", security_credential="sec-value",
         )
-        client = DarajaClient.for_landlord(credential)
+        client = FortPesaClient.for_landlord(credential)
         self.assertEqual(client.consumer_key, "ck-value")
         self.assertEqual(client.consumer_secret, "cs-value")
         self.assertEqual(client.shortcode, "123456")
@@ -70,27 +70,27 @@ class DarajaClientFactoryTests(TestCase):
         self.assertEqual(client.security_credential, "sec-value")
 
     def test_for_platform_reads_platform_credentials(self):
-        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_DARAJA_CONSUMER_KEY, value="pck")
-        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_DARAJA_CONSUMER_SECRET, value="pcs")
-        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_DARAJA_SHORTCODE, value="174379")
-        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_DARAJA_PASSKEY, value="ppk")
+        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_FORTPESA_API_KEY, value="pck")
+        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_FORTPESA_WEBHOOK_SECRET, value="pcs")
+        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_FORTPESA_CHANNEL_ID, value="174379")
+        PlatformCredential.objects.create(key=PlatformCredentialKey.PLATFORM_FORTPESA_BASE_URL, value="ppk")
 
-        client = DarajaClient.for_platform()
+        client = FortPesaClient.for_platform()
         self.assertEqual(client.consumer_key, "pck")
         self.assertEqual(client.consumer_secret, "pcs")
         self.assertEqual(client.shortcode, "174379")
         self.assertEqual(client.passkey, "ppk")
 
 
-class DarajaClientHTTPTests(TestCase):
+class FortPesaClientHTTPTests(TestCase):
     def setUp(self):
         _TOKEN_CACHE.clear()
-        self.client_obj = DarajaClient(
+        self.client_obj = FortPesaClient(
             consumer_key="ck", consumer_secret="cs", shortcode="174379",
             environment="sandbox", passkey="pk", initiator_name="init", security_credential="sec",
         )
 
-    @patch("integrations.daraja.requests.get")
+    @patch("integrations.fortpesa.requests.get")
     def test_get_access_token_uses_basic_auth_and_caches(self, mock_get):
         mock_get.return_value = _mock_response({"access_token": "tok-1", "expires_in": "3599"})
 
@@ -103,8 +103,8 @@ class DarajaClientHTTPTests(TestCase):
         _, kwargs = mock_get.call_args
         self.assertEqual(kwargs["auth"], ("ck", "cs"))
 
-    @patch("integrations.daraja.requests.post")
-    @patch("integrations.daraja.requests.get")
+    @patch("integrations.fortpesa.requests.post")
+    @patch("integrations.fortpesa.requests.get")
     @override_settings(PUBLIC_BASE_URL="https://api.example.com")
     def test_initiate_stk_push_builds_correct_payload(self, mock_get, mock_post):
         mock_get.return_value = _mock_response({"access_token": "tok", "expires_in": "3599"})
@@ -133,11 +133,11 @@ class DarajaClientHTTPTests(TestCase):
 
     def test_initiate_stk_push_without_passkey_raises(self):
         self.client_obj.passkey = ""
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj.initiate_stk_push("254711000001", "500", "REF")
 
-    @patch("integrations.daraja.requests.post")
-    @patch("integrations.daraja.requests.get")
+    @patch("integrations.fortpesa.requests.post")
+    @patch("integrations.fortpesa.requests.get")
     @override_settings(PUBLIC_BASE_URL="https://api.example.com")
     def test_initiate_b2c_payment_builds_correct_payload(self, mock_get, mock_post):
         mock_get.return_value = _mock_response({"access_token": "tok", "expires_in": "3599"})
@@ -161,11 +161,11 @@ class DarajaClientHTTPTests(TestCase):
 
     def test_initiate_b2c_payment_without_initiator_creds_raises(self):
         self.client_obj.initiator_name = ""
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj.initiate_b2c_payment("254711000001", "1000", "Payout")
 
-    @patch("integrations.daraja.requests.post")
-    @patch("integrations.daraja.requests.get")
+    @patch("integrations.fortpesa.requests.post")
+    @patch("integrations.fortpesa.requests.get")
     def test_query_transaction_status_returns_raw_response(self, mock_get, mock_post):
         mock_get.return_value = _mock_response({"access_token": "tok", "expires_in": "3599"})
         mock_post.return_value = _mock_response({"ResponseCode": "0", "ResponseDescription": "Accepted"})
@@ -176,43 +176,43 @@ class DarajaClientHTTPTests(TestCase):
         self.assertEqual(payload["TransactionID"], "TXN123")
         self.assertEqual(payload["CommandID"], "TransactionStatusQuery")
 
-    @patch("integrations.daraja.requests.post")
-    @patch("integrations.daraja.requests.get")
-    def test_non_ok_response_raises_daraja_error(self, mock_get, mock_post):
+    @patch("integrations.fortpesa.requests.post")
+    @patch("integrations.fortpesa.requests.get")
+    def test_non_ok_response_raises_fortpesa_error(self, mock_get, mock_post):
         mock_get.return_value = _mock_response({"access_token": "tok", "expires_in": "3599"})
         mock_post.return_value = _mock_response({"errorMessage": "Bad request"}, ok=False, status_code=400)
 
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj.query_transaction_status("TXN123")
 
-    @patch("integrations.daraja.requests.get")
-    def test_oauth_http_error_is_wrapped_as_daraja_error(self, mock_get):
+    @patch("integrations.fortpesa.requests.get")
+    def test_oauth_http_error_is_wrapped_as_fortpesa_error(self, mock_get):
         # Regression test: a live smoke test against Safaricom's sandbox
         # with bad credentials surfaced a raw requests.HTTPError from
-        # response.raise_for_status() instead of DarajaError, which meant
-        # billing/api_views.py's `except DarajaError` never caught it and
+        # response.raise_for_status() instead of FortPesaError, which meant
+        # billing/api_views.py's `except FortPesaError` never caught it and
         # the API returned an unhandled 500 instead of a clean 502.
         response = _mock_response({"error": "invalid_client"}, ok=False, status_code=401)
         response.raise_for_status.side_effect = requests.HTTPError("401 Client Error", response=response)
         mock_get.return_value = response
 
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj._get_access_token()
 
-    @patch("integrations.daraja.requests.get")
-    def test_oauth_connection_error_is_wrapped_as_daraja_error(self, mock_get):
+    @patch("integrations.fortpesa.requests.get")
+    def test_oauth_connection_error_is_wrapped_as_fortpesa_error(self, mock_get):
         mock_get.side_effect = requests.ConnectionError("DNS resolution failed")
 
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj._get_access_token()
 
-    @patch("integrations.daraja.requests.post")
-    @patch("integrations.daraja.requests.get")
-    def test_post_connection_error_is_wrapped_as_daraja_error(self, mock_get, mock_post):
+    @patch("integrations.fortpesa.requests.post")
+    @patch("integrations.fortpesa.requests.get")
+    def test_post_connection_error_is_wrapped_as_fortpesa_error(self, mock_get, mock_post):
         mock_get.return_value = _mock_response({"access_token": "tok", "expires_in": "3599"})
         mock_post.side_effect = requests.ConnectionError("connection reset")
 
-        with self.assertRaises(DarajaError):
+        with self.assertRaises(FortPesaError):
             self.client_obj.query_transaction_status("TXN123")
 
 

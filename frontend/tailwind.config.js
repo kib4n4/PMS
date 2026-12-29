@@ -41,6 +41,7 @@ module.exports = {
         },
         surface: {
           // Card/table surfaces — a hair lighter than the page paper.
+          DEFAULT: '#FEFEFC',
           50: '#FEFEFC',
           100: '#F7FAF5',
         },

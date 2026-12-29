@@ -316,7 +316,7 @@ class SyncRolePermissionsCommandTests(TestCase):
         group = Group.objects.get(name=role_group_name(Role.ADMIN))
         secret_apps_models = [
             ("credentials", "platformcredential"),
-            ("landlords", "landlorddarajacredential"),
+            ("landlords", "landlordfortpesacredential"),
             ("api_auth", "platformapiclient"),
             ("taxes", "landlordkracredential"),
         ]

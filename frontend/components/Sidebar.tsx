@@ -5,7 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 
 import { cn } from "@/lib/utils";
 import { Role, useAuth } from "@/lib/auth-context";
-import { BuildingIcon, ShieldIcon, TrendingUpIcon, UsersIcon, WrenchIcon } from "@/components/Icons";
+import { BrandMark } from "@/components/BrandMark";
+import { BuildingIcon, ShieldIcon, TrendingUpIcon, UsersIcon, WrenchIcon, ClipboardListIcon } from "@/components/Icons";
 
 type NavItem = {
   href: string;
@@ -16,16 +17,21 @@ type NavItem = {
   alwaysVisible?: boolean;
 };
 
-// Card/nav visibility follows the platform's role hierarchy: a role only
-// sees its own dashboard, never another role's — only super admin
-// (is_super_admin, not just role === "admin") sees everything.
 const navItems: NavItem[] = [
-  { href: "/", label: "Dashboard", icon: DashboardIcon, alwaysVisible: true },
+  { href: "/", label: "Landing", icon: HomeIcon, alwaysVisible: true },
   { href: "/landlord", label: "Landlord", icon: BuildingIcon, roles: ["landlord"] },
+  { href: "/landlord/invoices", label: "Invoices & PDF", icon: ClipboardListIcon, roles: ["landlord"] },
+  { href: "/landlord/whatsapp", label: "WhatsApp Flows", icon: MessageIcon, roles: ["landlord"] },
+  { href: "/landlord/kra", label: "KRA Returns", icon: TaxIcon, roles: ["landlord"] },
   { href: "/reseller", label: "Reseller", icon: UsersIcon, roles: ["reseller"] },
   { href: "/investor", label: "Investor", icon: TrendingUpIcon, roles: ["investor"] },
   { href: "/caretaker", label: "Caretaker", icon: WrenchIcon, roles: ["caretaker"] },
-  { href: "/admin", label: "Admin", icon: ShieldIcon, superAdminOnly: true },
+  { href: "/admin", label: "Admin Console", icon: ShieldIcon, superAdminOnly: true },
+  { href: "/admin/security", label: "Security & Isolation", icon: ShieldIcon, superAdminOnly: true },
+  { href: "/admin/onboarding", label: "FortPesa Setup", icon: KeyIcon, superAdminOnly: true },
+  { href: "/admin/reconciliation", label: "Fee & Payouts", icon: TrendingUpIcon, superAdminOnly: true },
+  { href: "/admin/users", label: "Users & Tenants", icon: UsersIcon, superAdminOnly: true },
+  { href: "/admin/audit", label: "Audit Log", icon: ClipboardListIcon, superAdminOnly: true },
 ];
 
 function isVisible(item: NavItem, role: Role | null, isSuperAdmin: boolean): boolean {
@@ -43,42 +49,38 @@ export default function Sidebar() {
   const visibleItems = navItems.filter((item) => isVisible(item, role, isSuperAdmin));
 
   return (
-    // The cover of the ledger — a deep ink-green spine against the pale
-    // paper of the content area, not a default dark-sidebar/light-content
-    // split. See design plan.
-    <aside className="flex h-screen w-64 flex-col bg-ink-900 text-mist-100">
-      <div className="flex h-16 items-center gap-3 border-b border-ink-800/80 px-6">
-        <div className="flex h-8 w-8 items-center justify-center rounded-full border border-teal-400/40 bg-teal-500/15">
-          <span className="font-serif text-base font-medium text-teal-300">L</span>
-        </div>
-        <span className="font-serif text-lg font-medium tracking-tight text-mist-50">Ledger</span>
-      </div>
+    <aside className="flex h-screen w-64 shrink-0 flex-col bg-ink-900 text-mist-100">
+      <Link href="/" className="flex h-16 items-center gap-3 border-b border-ink-800 px-5">
+        <BrandMark inverted />
+        <span className="font-serif text-xl font-medium tracking-tight text-mist-50 whitespace-nowrap">Makao</span>
+      </Link>
 
-      <nav className="flex-1 space-y-0.5 p-3" aria-label="Main navigation">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3" aria-label="Main navigation">
         {visibleItems.map((item) => {
-          const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
+          const isExactParent = item.href === "/landlord" || item.href === "/admin" || item.href === "/";
+          const isActive = isExactParent ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                "flex items-center gap-3 rounded-sm border-l-2 px-3 py-2 text-sm font-medium transition-colors",
+                "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap",
                 isActive
-                  ? "border-l-teal-400 bg-ink-800 text-mist-50"
-                  : "border-l-transparent text-mist-300 hover:border-l-teal-400/50 hover:bg-ink-800/60 hover:text-mist-100",
+                  ? "bg-teal-600 text-white"
+                  : "text-mist-300 hover:bg-ink-800 hover:text-mist-50",
               )}
             >
-              <item.icon className={cn("h-[18px] w-[18px] shrink-0", isActive ? "text-teal-400" : "text-mist-400")} />
-              {item.label}
+              <item.icon className={cn("h-4 w-4 shrink-0", isActive ? "text-white" : "text-mist-400")} />
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}
       </nav>
 
-      <div className="border-t border-ink-800/80 p-4">
-        <div className="flex items-center gap-3 rounded-sm bg-ink-800/50 p-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-teal-400/30 bg-teal-500/10 text-teal-300">
-            <UsersIcon className="h-4 w-4" />
+      <div className="border-t border-ink-800 p-4">
+        <div className="flex items-center gap-3 rounded-md bg-ink-800/70 p-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-600/20 text-xs font-semibold text-teal-300">
+            {(user?.first_name?.[0] ?? user?.username?.[0] ?? "M").toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-mist-100">{user?.username ?? "…"}</p>
@@ -92,7 +94,7 @@ export default function Sidebar() {
               await logout();
               router.push("/login");
             }}
-            className="shrink-0 text-xs font-medium text-mist-400 transition-colors hover:text-mist-100"
+            className="shrink-0 text-xs font-medium text-mist-300 transition-colors hover:text-white whitespace-nowrap"
           >
             Log out
           </button>
@@ -102,13 +104,35 @@ export default function Sidebar() {
   );
 }
 
-function DashboardIcon({ className }: { className?: string }) {
-  // An open ledger book, ruled page visible — not a generic grid icon.
+function HomeIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 5.6c2.4-1 4.9-1 7 .5v11.9c-2.1-1.5-4.6-1.5-7-.5V5.6z" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M20.5 5.6c-2.4-1-4.9-1-7 .5v11.9c2.1-1.5 4.6-1.5 7-.5V5.6z" />
-      <path strokeLinecap="round" d="M14.2 9.4h4M14.2 12.3h3.4" />
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5L12 3l9 7.5M5 9.5V20h14V9.5" />
+    </svg>
+  );
+}
+
+function MessageIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 5h16v11H8l-4 4V5z" />
+    </svg>
+  );
+}
+
+function TaxIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6M9 16h3" />
+    </svg>
+  );
+}
+
+function KeyIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}>
+      <circle cx="8" cy="12" r="4" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 12h9M18 12v3M21 12v2" />
     </svg>
   );
 }

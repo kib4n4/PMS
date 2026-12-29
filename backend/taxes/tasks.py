@@ -19,7 +19,7 @@ def generate_rental_income_return(landlord_id: str, period_start=None, period_en
     expected to raise NotImplementedError until real KRA API access
     exists (see integrations/kra.py) — that leaves the return recorded
     and PENDING rather than failing the whole pipeline, same pattern as
-    the WhatsApp Pay Rent flow before real Daraja access existed.
+    the WhatsApp Pay Rent flow before real FortPesa access existed.
     """
     from billing.models import Payment
     from landlords.models import Landlord

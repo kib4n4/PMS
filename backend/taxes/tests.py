@@ -10,7 +10,7 @@ from rest_framework.test import APIClient, APITestCase
 from accounts.models import Role, User
 from billing.models import Invoice, Payment
 from integrations.kra import KRAClient
-from landlords.models import Landlord, LandlordDarajaCredential, Organization
+from landlords.models import Landlord, LandlordFortPesaCredential, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
 from properties.models import Property, Unit
 
@@ -22,7 +22,7 @@ def _build_landlord_with_payment(shortcode="900100", amount=10000):
     org = Organization.objects.create(name="Tax Org")
     user = User.objects.create_user(username=f"ll-tax-{shortcode}", role=Role.LANDLORD)
     landlord = Landlord.objects.create(organization=org, user=user, full_name="Tax Landlord")
-    credential = LandlordDarajaCredential.objects.create(
+    credential = LandlordFortPesaCredential.objects.create(
         landlord=landlord, shortcode=shortcode, consumer_key="ck", consumer_secret="cs", passkey="pk",
     )
     prop = Property.objects.create(landlord=landlord, name="Tax Towers")
@@ -118,7 +118,7 @@ class GenerateRentalIncomeReturnTests(TestCase):
 
         # A late payment lands for the same period.
         invoice = Invoice.objects.filter(lease__unit__property__landlord=landlord).first()
-        credential = landlord.daraja_credential
+        credential = landlord.fortpesa_credential
         Payment.objects.create(invoice=invoice, landlord_credential=credential, amount=5000, mpesa_transaction_id="TXNLATE900600")
 
         second = generate_rental_income_return(str(landlord.id), today.replace(day=1), today)

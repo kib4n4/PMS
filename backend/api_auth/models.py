@@ -5,7 +5,7 @@ External-integrator credentials for the OAuth2 client-credentials grant
 (POST /api/oauth/token/). This is the "customer key and customer secret"
 mechanism for third parties to integrate with the platform — distinct
 from the `credentials` app, which holds secrets THIS platform uses to
-call OUT to Daraja/WhatsApp/Resend/KRA. This app is the reverse
+call OUT to FortPesa/WhatsApp/Resend/KRA. This app is the reverse
 direction: secrets external parties use to call INTO this platform.
 """
 

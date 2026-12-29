@@ -1,0 +1,15 @@
+{
+  "name": "dime-pms",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=pms-frontend",
+    "build": "npm run build --workspace=pms-frontend",
+    "start": "npm run start --workspace=pms-frontend",
+    "lint": "npm run lint --workspace=pms-frontend",
+    "security:check": "node scripts/security-check.mjs"
+  }
+}

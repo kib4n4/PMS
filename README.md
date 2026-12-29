@@ -1,7 +1,7 @@
 # Dime PMS
 
 A multi-tenant property management system for the Kenyan market: M-Pesa
-rent collection (Daraja), platform fee billing, reseller/investor payouts,
+rent collection (FortPesa), platform fee billing, reseller/investor payouts,
 WhatsApp tenant communication, maintenance ticketing, and KRA rental-income
 filing. Backend is Django/DRF with a django-unfold admin theme, RBAC, a
 JWT + OAuth2-client-credentials auth split, and a publicly-documented
@@ -18,7 +18,7 @@ remains is mostly operational (real credentials, a few Phase 4+ business
 rules), not architectural. See `CODEBASE_EXPLAINED.md#status` for the
 precise breakdown; in short:
 
-- **Blocked on external dependencies**: real Daraja/WhatsApp credentials,
+- **Blocked on external dependencies**: real FortPesa/WhatsApp credentials,
   a Meta-approved WhatsApp OTP template, the manual per-landlord
   Safaricom-portal C2B URL registration step.
 - **Deliberately deferred (Phase 4+)**: per-landlord fee rates, investor

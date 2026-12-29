@@ -54,11 +54,11 @@ class DisbursementAdmin(ModelAdmin):
 
     @admin.action(description="Retry failed disbursement (re-attempt B2C send)")
     def retry_failed_disbursement(self, request, queryset):
-        from integrations.daraja import DarajaClient
+        from integrations.fortpesa import FortPesaClient
 
         from .tasks import _send_disbursement
 
-        client = DarajaClient.for_platform()
+        client = FortPesaClient.for_platform()
         retried = 0
         for disbursement in queryset.filter(status=DisbursementStatus.FAILED):
             recipient = disbursement.reseller or disbursement.investor

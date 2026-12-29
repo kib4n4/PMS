@@ -32,7 +32,7 @@ market. It connects landlords, tenants, resellers, investors, caretakers, and
 Dime staff (admin) in a single platform that orchestrates:
 
 - Property and lease management
-- M-Pesa rent collection via Safaricom Daraja (each landlord's own shortcode)
+- M-Pesa rent collection via Safaricom FortPesa (each landlord's own shortcode)
 - Platform fee billing (landlord → platform) and commission payouts
   (platform → reseller/investor)
 - WhatsApp-based tenant communication, including proactive rent reminders
@@ -55,7 +55,7 @@ never holds tenant funds.
 | App | Purpose |
 |-----|---------|
 | `accounts` | Custom User model with roles, phone-first OTP login, role→Group RBAC sync |
-| `landlords` | Organization, Landlord profile, Daraja credentials, onboarding status |
+| `landlords` | Organization, Landlord profile, FortPesa credentials, onboarding status |
 | `properties` | Property and Unit models with status tracking |
 | `leasing` | Tenant, Lease, landlord-facing tenant onboarding/offboarding API |
 | `billing` | Invoice, Payment, FeeLedgerEntry, FeeInvoice, STK Push/C2B/B2C webhooks, Celery tasks, JSON API |
@@ -64,7 +64,7 @@ never holds tenant funds.
 | `maintenance` | MaintenanceTicket, with signals for assignment/resolution notifications |
 | `messaging` | NotificationTemplate, WhatsAppMessage, EmailMessage, inbound webhook, intent routing, proactive reminders |
 | `taxes` | LandlordKRACredential, RentalIncomeReturn (Monthly Rental Income filing) |
-| `credentials` | Encrypted-at-rest platform-level secrets (Daraja, WhatsApp, Resend), DB-driven |
+| `credentials` | Encrypted-at-rest platform-level secrets (FortPesa, WhatsApp, Resend), DB-driven |
 | `api_auth` | External-integrator OAuth2 client-credentials grant (`PlatformApiClient`) |
 | `audit` | AuditLog — manual admin overrides and reconciliation mismatches |
 
@@ -78,7 +78,7 @@ Organization
       │         └── Lease (status: application/active/renewal_pending/terminated)
       │              └── Tenant (user, full_name)
       │                   └── MaintenanceTicket (status, resolved_at)
-      ├── LandlordDarajaCredential (shortcode, environment, status — encrypted secrets)
+      ├── LandlordFortPesaCredential (shortcode, environment, status — encrypted secrets)
       ├── LandlordKRACredential (kra_pin, environment, status — encrypted secrets)
       └── FeeInvoice (reference, period, total, status)
 
@@ -148,7 +148,7 @@ Two independent authentication mechanisms, never interchangeable:
   model permissions for the admin UI: view/add/change on operational models,
   **no delete** on financial records (`Payment`, `FeeLedgerEntry`,
   `Disbursement`), **zero access** to anything secret-bearing
-  (`PlatformCredential`, `LandlordDarajaCredential`, `LandlordKRACredential`,
+  (`PlatformCredential`, `LandlordFortPesaCredential`, `LandlordKRACredential`,
   `PlatformApiClient` — superuser-only). Re-running the command is safe;
   it fully replaces the group's permission set each time.
 
@@ -163,7 +163,7 @@ with:
 - `autocomplete_fields` throughout FK-heavy admins.
 - Bulk actions: resend a payment receipt, initiate/mark-paid a `FeeInvoice`,
   approve/reject a `NotificationTemplate`, retry a failed `Disbursement`.
-- Secret-bearing models (`LandlordDarajaCredential`, `LandlordKRACredential`,
+- Secret-bearing models (`LandlordFortPesaCredential`, `LandlordKRACredential`,
   `PlatformCredential`) use a password-style widget
   (`credentials/admin_utils.py::SecretWidgetMixin`) that never pre-fills the
   decrypted current value — a blank submission on an *existing* row means
@@ -228,11 +228,11 @@ allowlist Safaricom's IP ranges at the Nginx/WAF layer.
 
 ### Integrations
 
-**`integrations/daraja.py`** — real Safaricom Daraja HTTP client (OAuth2
+**`integrations/fortpesa.py`** — real Safaricom FortPesa HTTP client (OAuth2
 token fetch, STK Push, B2C payout, transaction status query), used in two
-distinct credential contexts: `DarajaClient.for_landlord(credential)` (a
-specific landlord's own shortcode) and `DarajaClient.for_platform()` (the
-platform's own Daraja app, for fee collection and B2C payouts, sourced from
+distinct credential contexts: `FortPesaClient.for_landlord(credential)` (a
+specific landlord's own shortcode) and `FortPesaClient.for_platform()` (the
+platform's own FortPesa app, for fee collection and B2C payouts, sourced from
 `credentials.PlatformCredential` rows).
 
 **`integrations/whatsapp.py`** — real Meta WhatsApp Cloud API client:
@@ -243,7 +243,7 @@ messages), `parse_status_updates` (extracts delivery-status callbacks —
 `sent`/`delivered`/`read`/`failed`).
 
 Both clients are fully implemented — the only thing that's environment-specific
-is whether real credentials have been entered (`LandlordDarajaCredential`
+is whether real credentials have been entered (`LandlordFortPesaCredential`
 rows per landlord, `PlatformCredential` rows platform-wide, all
 `EncryptedSecretField`, editable from `/admin/` without a redeploy). No
 `NotImplementedError` stubs remain anywhere in the integration layer.
@@ -300,7 +300,7 @@ messaging/services.py::trigger_stk_push_for_tenant
   — same billing/services.py::initiate_invoice_payment the authenticated
     API uses, so STKPushRequest is always written regardless of entrypoint
     ↓
-DarajaClient.for_landlord(credential).initiate_stk_push()
+FortPesaClient.for_landlord(credential).initiate_stk_push()
     ↓
 Tenant enters M-Pesa PIN
     ↓
@@ -325,7 +325,7 @@ scoped to the invoice's stated period, into one FeeInvoice per landlord
     ↓
 Admin action "Initiate STK push" (FeeInvoiceAdmin) → billing/services.py::
 initiate_fee_invoice_payment — same STKPushRequest/webhook plumbing as
-tenant rent, but via DarajaClient.for_platform() and discriminated by
+tenant rent, but via FortPesaClient.for_platform() and discriminated by
 STKPushRequest.fee_invoice (vs .invoice) being set
     ↓
 /webhooks/mpesa/stk/callback/ → ingest_stk_callback branches on
@@ -343,7 +343,7 @@ sweep_reseller_payouts / sweep_investor_payouts (monthly)
 Create Disbursement (model-level clean() enforces recipient_type matches
 the set FK)
     ↓
-DarajaClient.for_platform().initiate_b2c_payment()
+FortPesaClient.for_platform().initiate_b2c_payment()
     ↓
 /webhooks/mpesa/b2c/result/ → handle_b2c_result → Disbursement.status =
 CONFIRMED/FAILED, WhatsApp confirmation to the recipient on success
@@ -459,8 +459,8 @@ app has real, tested logic behind it, not just a schema. What's left is
 narrower and mostly operational, not architectural:
 
 **Genuinely blocked on external dependencies:**
-- Real Daraja credentials (sandbox at minimum) for at least one test
-  landlord shortcode, plus the platform's own Daraja app.
+- Real FortPesa credentials (sandbox at minimum) for at least one test
+  landlord shortcode, plus the platform's own FortPesa app.
 - Real WhatsApp Cloud API access (Meta app, phone number ID, access token) —
   `integrations/whatsapp.py` is a complete client, it just has nothing to
   call with yet.
@@ -468,7 +468,7 @@ narrower and mostly operational, not architectural:
   WhatsApp (vs. email, which works today) can go live.
 - The manual Safaricom-portal step (registering each landlord's C2B
   validation/confirmation URLs against their shortcode) — tracked as
-  `LandlordDarajaCredential.c2b_urls_registered`.
+  `LandlordFortPesaCredential.c2b_urls_registered`.
 
 **Deliberately deferred (Phase 4+), not credential-blocked:**
 - Per-landlord platform fee rates (currently one global
@@ -490,14 +490,14 @@ narrower and mostly operational, not architectural:
 
 | Term | Meaning |
 |------|---------|
-| **Daraja** | Safaricom's API gateway for M-Pesa |
+| **FortPesa** | Safaricom's API gateway for M-Pesa |
 | **C2B** | Customer-to-Business payment (tenant paying landlord) |
 | **B2C** | Business-to-Customer payout (platform paying reseller/investor) |
 | **STK Push** | M-Pesa push notification asking the user to enter their PIN |
 | **FeeInvoice** | Periodic bill the platform sends a landlord for accumulated platform fee — collected via its own STK Push flow, distinct from tenant rent |
 | **FeeLedgerEntry** | Single fee record created per confirmed tenant payment |
 | **Disbursement** | A B2C payout to a reseller or investor |
-| **LandlordDarajaCredential** | Per-landlord Paybill/Till credentials for Option B, encrypted at rest |
+| **LandlordFortPesaCredential** | Per-landlord Paybill/Till credentials for Option B, encrypted at rest |
 | **Option B** | Each landlord keeps their own M-Pesa shortcode; the platform never holds tenant funds |
 | **RBAC** | `Role` → Django `Group` sync + `sync_role_permissions`; see **Auth & RBAC** above |
 | **OAuth2 client-credentials** | The external-integrator token grant (`api_auth`) — distinct from user JWT login |
