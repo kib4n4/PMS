@@ -1,6 +1,7 @@
 # backend/taxes/models.py
 
 import uuid
+from decimal import Decimal
 
 from django.db import models
 
@@ -54,7 +55,7 @@ class RentalIncomeReturnStatus(models.TextChoices):
 # for individual landlords, not net-of-expenses. TODO(future phase): real
 # per-landlord bracket/regime handling (the flat rate assumes every
 # landlord is in the standard MRI regime, which isn't universally true).
-MRI_TAX_RATE = 0.075
+MRI_TAX_RATE = Decimal("0.075")
 
 
 class RentalIncomeReturn(models.Model):

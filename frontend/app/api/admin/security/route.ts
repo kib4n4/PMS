@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isStaffOrSuperAdmin, resolveAccessToken } from "@/lib/authenticated-backend-fetch";
+import { backendFetch } from "@/lib/backend";
 import {
   bindLandlordIsolationCredentials,
   checkLandlordIsolationIntegrity,
@@ -15,13 +16,57 @@ import {
   verifySameOrigin,
 } from "@/lib/security";
 
+async function getSecurityBenchmark(
+  accessToken: string,
+  isolation: { ok: boolean; detail: string },
+) {
+  if (!process.env.BACKEND_API_URL?.trim()) {
+    return evaluateAppSecurityBenchmark(isolation);
+  }
+
+  const response = await backendFetch("/api/admin/security-score/", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) return null;
+
+  const report = (await response.json().catch(() => null)) as {
+    score?: number;
+    max_score?: number;
+    environment?: string;
+    production_ready?: boolean;
+    checks?: Array<{ id: string; title: string; passed: boolean; detail: string }>;
+  } | null;
+  if (
+    !report ||
+    typeof report.score !== "number" ||
+    typeof report.max_score !== "number" ||
+    !Array.isArray(report.checks)
+  ) {
+    return null;
+  }
+
+  return {
+    score: report.score,
+    maxScore: report.max_score,
+    environment: report.environment || "unknown",
+    productionReady: report.production_ready === true,
+    checks: report.checks.map((check) => ({
+      ...check,
+      scope: check.id === "tenant_isolation" ? "isolation" : check.id === "runtime_hardening" ? "docker" : "runtime",
+    })),
+  };
+}
+
 export async function GET(request: NextRequest) {
   const auth = await resolveAccessToken(request);
   if (!auth) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   if (!isStaffOrSuperAdmin(auth)) return forbiddenResponse("Admin access required.");
 
   const isolation = checkLandlordIsolationIntegrity();
-  const benchmark = evaluateAppSecurityBenchmark({ ok: isolation.ok, detail: isolation.detail });
+  const benchmark = await getSecurityBenchmark(auth.accessToken, isolation);
+  if (!benchmark) {
+    return NextResponse.json({ detail: "The backend security audit is unavailable." }, { status: 502 });
+  }
   const landlords = getStore().landlords.map((l) => ({
     landlord_id: l.landlord_id,
     landlord_name: l.landlord_name,
@@ -33,7 +78,7 @@ export async function GET(request: NextRequest) {
     environment: l.environment,
   }));
 
-  return NextResponse.json({ benchmark, isolation, landlords });
+  return NextResponse.json({ benchmark, isolation, landlords }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: NextRequest) {
@@ -64,9 +109,13 @@ export async function POST(request: NextRequest) {
   }
 
   const isolation = checkLandlordIsolationIntegrity();
+  const benchmark = await getSecurityBenchmark(auth.accessToken, isolation);
+  if (!benchmark) {
+    return NextResponse.json({ detail: "The backend security audit is unavailable." }, { status: 502 });
+  }
   return NextResponse.json({
     ok: true,
-    benchmark: evaluateAppSecurityBenchmark({ ok: isolation.ok, detail: isolation.detail }),
+    benchmark,
     isolation,
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }

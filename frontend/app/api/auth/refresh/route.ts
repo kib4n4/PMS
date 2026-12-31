@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { backendFetch } from "@/lib/backend";
 import { REFRESH_COOKIE, clearAuthCookies, setAuthCookies } from "@/lib/auth-cookies";
+import { csrfRejectedResponse, verifySameOrigin } from "@/lib/security";
 
 export async function POST(request: NextRequest) {
+  if (!verifySameOrigin(request)) return csrfRejectedResponse();
+
   const refresh = request.cookies.get(REFRESH_COOKIE)?.value;
   if (!refresh) {
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });

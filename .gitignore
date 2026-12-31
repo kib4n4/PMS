@@ -9,6 +9,7 @@
 /backend/db.sqlite3
 /backend/*.pyc
 .env*
+!.env.example
 .env.local
 .env*.local
 /frontend/node_modules/
@@ -16,3 +17,14 @@
 /frontend/.next/
 *.log
 .DS_Store
+
+node_modules/
+.next/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+db.sqlite3

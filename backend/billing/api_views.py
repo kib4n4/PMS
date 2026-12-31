@@ -47,7 +47,7 @@ _InitiatePaymentResponseSerializer = inline_serializer(
 
 
 def _can_access_invoice(user, invoice: Invoice) -> bool:
-    if user.is_superuser:
+    if user.is_superuser or user.role == Role.ADMIN:
         return True
     if user.role == Role.LANDLORD and hasattr(user, "landlord_profile"):
         return invoice.lease.unit.property.landlord_id == user.landlord_profile.id

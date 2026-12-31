@@ -1,6 +1,7 @@
 # backend/taxes/tests.py
 
 from datetime import date
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -15,7 +16,12 @@ from leasing.models import Lease, LeaseStatus, Tenant
 from properties.models import Property, Unit
 
 from .models import LandlordKRACredential, RentalIncomeReturn, RentalIncomeReturnStatus
-from .tasks import generate_all_landlord_rental_income_returns, generate_rental_income_return
+from .tasks import (
+    _calculate_mri_tax,
+    _previous_month_period,
+    generate_all_landlord_rental_income_returns,
+    generate_rental_income_return,
+)
 
 
 def _build_landlord_with_payment(shortcode="900100", amount=10000):
@@ -36,6 +42,15 @@ def _build_landlord_with_payment(shortcode="900100", amount=10000):
 
 
 class KRAClientStubTests(TestCase):
+    def test_scheduled_default_covers_previous_full_calendar_month(self):
+        self.assertEqual(
+            _previous_month_period(date(2027, 1, 1)),
+            (date(2026, 12, 1), date(2026, 12, 31)),
+        )
+
+    def test_mri_tax_uses_decimal_half_up_rounding(self):
+        self.assertEqual(_calculate_mri_tax(Decimal("100.20")), Decimal("7.52"))
+
     def test_submit_rental_income_return_raises_not_implemented(self):
         client = KRAClient(client_id="id", client_secret="secret", kra_pin="A123456789Z")
         with self.assertRaises(NotImplementedError):

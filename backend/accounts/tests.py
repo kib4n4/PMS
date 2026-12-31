@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group, Permission
+from django.core.cache import cache
 from django.core.management import call_command
+from django.db.utils import OperationalError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
@@ -29,6 +31,20 @@ class PermissionsModuleImportTests(TestCase):
     def test_permission_classes_are_importable_and_distinct(self):
         classes = {IsLandlord, IsTenant, IsAdmin, IsSuperAdmin, IsSelfOrAdmin}
         self.assertEqual(len(classes), 5)
+
+
+class SecurityAuditTests(TestCase):
+    def test_database_error_fails_tenant_isolation_check_closed(self):
+        from accounts.management.commands.security_audit import evaluate_security_score
+
+        with patch(
+            "django.db.models.query.QuerySet.exists",
+            side_effect=OperationalError("database unavailable"),
+        ):
+            report = evaluate_security_score()
+
+        isolation_check = next(check for check in report["checks"] if check["id"] == "tenant_isolation")
+        self.assertFalse(isolation_check["passed"])
 
 
 class RolePermissionUnitTests(TestCase):
@@ -61,6 +77,7 @@ class RolePermissionUnitTests(TestCase):
 
 class LoginViewTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.user = _make_user(
             username="landlord1",
             role=Role.LANDLORD,
@@ -117,6 +134,7 @@ class LoginViewTests(APITestCase):
 @override_settings(DEBUG=True)
 class OTPFlowTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.user = _make_user(
             username="tenant1", role=Role.TENANT, phone_number="+254711111111"
         )
@@ -127,6 +145,28 @@ class OTPFlowTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertNotIn("debug_code", response.data)
+
+    def test_request_uses_cryptographically_secure_random_code(self):
+        with patch("secrets.randbelow", return_value=42) as randbelow:
+            response = self.client.post(
+                "/api/auth/otp/request/", {"phone_number": "+254711111111"}, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        randbelow.assert_called_once_with(1_000_000)
+        self.assertEqual(response.data["debug_code"], "000042")
+
+    def test_otp_request_is_rate_limited(self):
+        for _ in range(5):
+            response = self.client.post(
+                "/api/auth/otp/request/", {"phone_number": "+254711111111"}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        response = self.client.post(
+            "/api/auth/otp/request/", {"phone_number": "+254711111111"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     def test_request_then_verify_issues_tokens(self):
         requested = self.client.post(
@@ -201,6 +241,7 @@ class OTPFlowTests(APITestCase):
 @override_settings(DEBUG=True)
 class OTPEmailChannelTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.user = _make_user(
             username="tenant-email1", role=Role.TENANT, phone_number="+254711222222", email="tenant@example.com"
         )

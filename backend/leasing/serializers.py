@@ -1,6 +1,7 @@
 # backend/leasing/serializers.py
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -39,10 +40,10 @@ class TenantOnboardSerializer(serializers.Serializer):
     phone_number = serializers.CharField(max_length=20)
     full_name = serializers.CharField(max_length=255)
     unit = serializers.PrimaryKeyRelatedField(queryset=Unit.objects.all())
-    rent_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    rent_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
     billing_day = serializers.IntegerField(min_value=1, max_value=28)
     deposit_amount = serializers.DecimalField(
-        max_digits=12, decimal_places=2, required=False, default=0
+        max_digits=12, decimal_places=2, required=False, default=0, min_value=0
     )
     start_date = serializers.DateField(required=False, default=timezone.localdate)
 
@@ -54,7 +55,12 @@ class TenantOnboardSerializer(serializers.Serializer):
             raise serializers.ValidationError("This unit already has an active lease.")
         return unit
 
+    @transaction.atomic
     def create(self, validated_data):
+        unit = Unit.objects.select_for_update().get(pk=validated_data["unit"].pk)
+        if Lease.objects.filter(unit=unit, status=LeaseStatus.ACTIVE).exists():
+            raise serializers.ValidationError({"unit": "This unit already has an active lease."})
+
         phone_number = validated_data["phone_number"]
         full_name = validated_data["full_name"]
 
@@ -72,16 +78,22 @@ class TenantOnboardSerializer(serializers.Serializer):
 
         tenant, _ = Tenant.objects.get_or_create(user=user, defaults={"full_name": full_name})
 
-        unit = validated_data["unit"]
-        lease = Lease.objects.create(
-            unit=unit,
-            tenant=tenant,
-            rent_amount=validated_data["rent_amount"],
-            billing_day=validated_data["billing_day"],
-            deposit_amount=validated_data.get("deposit_amount", 0),
-            start_date=validated_data.get("start_date"),
-            status=LeaseStatus.ACTIVE,
-        )
+        try:
+            with transaction.atomic():
+                lease = Lease.objects.create(
+                    unit=unit,
+                    tenant=tenant,
+                    rent_amount=validated_data["rent_amount"],
+                    billing_day=validated_data["billing_day"],
+                    deposit_amount=validated_data.get("deposit_amount", 0),
+                    start_date=validated_data.get("start_date"),
+                    status=LeaseStatus.ACTIVE,
+                )
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {"unit": "This unit already has an active lease."}
+            ) from exc
+
         unit.status = UnitStatus.OCCUPIED
         unit.save(update_fields=["status"])
         return lease

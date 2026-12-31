@@ -4,6 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 
 class Tenant(models.Model):
@@ -40,6 +41,21 @@ class Lease(models.Model):
     start_date = models.DateField()
     end_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["unit"],
+                condition=Q(status=LeaseStatus.ACTIVE),
+                name="leasing_one_active_lease_unit",
+            ),
+            models.CheckConstraint(
+                condition=Q(rent_amount__gte=0), name="lease_rent_nonnegative"
+            ),
+            models.CheckConstraint(
+                condition=Q(deposit_amount__gte=0), name="lease_deposit_nonnegative"
+            ),
+        ]
 
     def __str__(self):
         return f"{self.tenant.full_name} @ {self.unit} ({self.status})"

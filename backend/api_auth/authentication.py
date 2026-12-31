@@ -57,7 +57,13 @@ class ClientCredentialsAuthentication(BaseAuthentication):
         except PlatformApiClient.DoesNotExist:
             raise AuthenticationFailed("Unknown or inactive API client.")
 
-        return (ExternalApiPrincipal(client, token.get("scopes", [])), token)
+        token_scopes = token.get("scopes", [])
+        if not isinstance(token_scopes, list):
+            token_scopes = []
+        current_scopes = set(client.scopes or [])
+        effective_scopes = [scope for scope in token_scopes if scope in current_scopes]
+
+        return (ExternalApiPrincipal(client, effective_scopes), token)
 
     def authenticate_header(self, request):
         # Without this, DRF silently coerces a missing/invalid-token 401

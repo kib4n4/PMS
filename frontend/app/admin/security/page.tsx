@@ -131,7 +131,7 @@ export default function AdminSecurityPage() {
           <div>
             <h1 className="font-serif text-[28px] font-medium text-ink-900">Security Posture &amp; Isolation</h1>
             <p className="mt-1 text-sm text-ink-600">
-              Live 10-point benchmark enforced at Docker production startup, plus strict 1 landlord per WhatsApp number per FortPesa key.
+              Live backend controls and tenant isolation; frontend-only mode does not estimate production readiness.
             </p>
           </div>
           {benchmark && (
@@ -146,7 +146,11 @@ export default function AdminSecurityPage() {
                 {benchmark.score}/{benchmark.maxScore}
               </p>
               <p className="text-xs font-medium text-ink-600">
-                {benchmark.productionReady ? "Production gate ready" : "Blocked below 10/10"}
+                {benchmark.productionReady
+                  ? "Production gate ready"
+                  : benchmark.environment === "production"
+                    ? "Blocked below 10/10"
+                    : "Production readiness not verified"}
               </p>
             </div>
           )}
@@ -168,7 +172,7 @@ export default function AdminSecurityPage() {
           <>
             <ChartCard
               title="10-Point Security Benchmark"
-              description="Both Django (security_audit --require-score 10) and Next.js (scripts/security-check.mjs) enforce this score before production containers start."
+              description="Production checks are read from Django's security audit; controls not verifiable in frontend-only mode are marked as failed."
             >
               <div className="divide-y divide-border">
                 {benchmark.checks.map((c) => (

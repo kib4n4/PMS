@@ -124,6 +124,30 @@ class ExternalInvoiceListViewTests(APITestCase):
         response = self.client.get("/api/external/invoices/", **self._bearer(token))
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_removed_scope_is_revoked_from_existing_token(self):
+        client_obj, _ = PlatformApiClient.generate(
+            name="Revoked Scope", scopes=["invoices:read", "payments:read"], landlord=self.landlord
+        )
+        token = issue_client_credentials_token(client_obj)
+        client_obj.scopes = ["payments:read"]
+        client_obj.save(update_fields=["scopes"])
+
+        response = self.client.get("/api/external/invoices/", **self._bearer(token))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_newly_granted_scope_is_not_added_to_existing_token(self):
+        client_obj, _ = PlatformApiClient.generate(
+            name="Expanded Scope", scopes=["payments:read"], landlord=self.landlord
+        )
+        token = issue_client_credentials_token(client_obj)
+        client_obj.scopes = ["payments:read", "invoices:read"]
+        client_obj.save(update_fields=["scopes"])
+
+        response = self.client.get("/api/external/invoices/", **self._bearer(token))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
     def test_no_token_is_unauthorized(self):
         response = self.client.get("/api/external/invoices/")
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
@@ -528,6 +552,14 @@ class ExternalLeaseListViewTests(_ExternalReadTestCase):
         self.assertEqual(
             self._get("/api/external/leases/?ending_within=soon", token).status_code, status.HTTP_400_BAD_REQUEST
         )
+
+    def test_invalid_ending_within_ranges_are_a_400(self):
+        token = _external_token(["leases:read"], self.landlord)
+
+        for value in ("", "-1", "9" * 100):
+            with self.subTest(value=value):
+                response = self._get(f"/api/external/leases/?ending_within={value}", token)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_platform_wide_client_gets_empty_list(self):
         token = _external_token(["leases:read"], None)

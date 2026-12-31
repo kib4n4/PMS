@@ -3,7 +3,7 @@
 from django.core.management.base import BaseCommand
 from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
-# None of these five tasks are scheduled anywhere until this command runs
+# None of these six tasks are scheduled anywhere until this command runs
 # once per environment — django_celery_beat's DatabaseScheduler (see
 # config/settings.py:CELERY_BEAT_SCHEDULER) reads PeriodicTask rows from
 # the DB, and nothing in the repo seeded any until now. Lookup key is
@@ -18,6 +18,11 @@ PERIODIC_TASKS = [
         "name": "Reconcile landlord transactions (nightly)",
         "task": "billing.tasks.reconcile_all_landlords",
         "crontab": {"minute": "0", "hour": "3", "day_of_month": "*", "month_of_year": "*", "day_of_week": "*"},
+    },
+    {
+        "name": "Generate monthly rental income tax returns",
+        "task": "taxes.tasks.generate_all_landlord_rental_income_returns",
+        "crontab": {"minute": "30", "hour": "2", "day_of_month": "1", "month_of_year": "*", "day_of_week": "*"},
     },
     {
         "name": "Sweep reseller payouts",
@@ -40,7 +45,7 @@ PERIODIC_TASKS = [
 class Command(BaseCommand):
     help = (
         "Idempotently seeds django-celery-beat PeriodicTask rows for the platform's scheduled tasks "
-        "(fee invoicing, reconciliation, payout sweeps, rent reminders). Run once per environment "
+        "(fee invoicing, reconciliation, rental income returns, payout sweeps, rent reminders). Run once per environment "
         "after migrate — scheduling is an operational decision, not something migrations should do."
     )
 

@@ -19,11 +19,18 @@ def evaluate_security_score() -> dict:
 
     # 1. Strong non-default Django secret key
     sk = getattr(settings, "SECRET_KEY", "") or ""
+    secret_key_ok = (
+        len(sk) >= 50
+        and len(set(sk)) >= 5
+        and not sk.lower().startswith(("dev", "insecure", "changeme"))
+    )
     add(
         "secret_key",
         "Strong Secret Key",
-        len(sk) >= 40 and "insecure" not in sk.lower() and "dev-only" not in sk.lower(),
-        "SECRET_KEY is >= 40 chars and not a dev placeholder." if len(sk) >= 40 and "insecure" not in sk.lower() else "Set DJANGO_SECRET_KEY (>= 40 random chars).",
+        secret_key_ok,
+        "SECRET_KEY is >= 50 chars with sufficient character variety and is not a dev placeholder."
+        if secret_key_ok
+        else "Set DJANGO_SECRET_KEY (>= 50 random characters).",
     )
 
     # 2. Valid Fernet encryption key for DB credentials
@@ -138,9 +145,9 @@ def evaluate_security_score() -> dict:
         if dup_fp or dup_wa:
             isolation_ok = False
             isolation_detail = "Duplicate FortPesa API key or WhatsApp number detected across landlords."
-    except Exception:
-        # DB tables may not yet be migrated during initial container build checks.
-        isolation_detail = "Model-level 1:1 uniqueness constraints enforced (run migrations to verify rows)."
+    except Exception as exc:
+        isolation_ok = False
+        isolation_detail = f"Could not verify tenant isolation against the database ({type(exc).__name__})."
 
     add("tenant_isolation", "1:1 Landlord / WhatsApp / FortPesa", isolation_ok, isolation_detail)
 

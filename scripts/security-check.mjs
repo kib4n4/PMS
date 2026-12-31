@@ -17,7 +17,7 @@ const sessionSecret = process.env.SESSION_SECRET || "";
 add(
   "session_secret",
   "Strong Session Signing Secret",
-  !isProd || (sessionSecret.length >= 32 && !/dev|insecure|changeme/i.test(sessionSecret)),
+  !isProd || (sessionSecret.length >= 32 && !/^(dev|insecure|changeme)/i.test(sessionSecret)),
   isProd ? "SESSION_SECRET must be >= 32 random chars in production." : "Dev mode uses ephemeral in-memory random secret.",
 );
 
@@ -26,8 +26,8 @@ const djangoSecret = process.env.DJANGO_SECRET_KEY || "";
 add(
   "django_secret",
   "Django Secret Key",
-  !isProd || (djangoSecret.length >= 40 && !/dev|insecure|changeme/i.test(djangoSecret)),
-  isProd ? "DJANGO_SECRET_KEY must be >= 40 random chars." : "Advisory check in development.",
+  !isProd || (djangoSecret.length >= 50 && new Set(djangoSecret).size >= 5 && !/^(dev|insecure|changeme)/i.test(djangoSecret)),
+  isProd ? "DJANGO_SECRET_KEY must be >= 50 random chars." : "Advisory check in development.",
 );
 
 // 3. Encryption key for stored credentials

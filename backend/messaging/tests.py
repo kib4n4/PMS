@@ -7,6 +7,7 @@ from datetime import date
 from unittest.mock import patch
 
 from django.test import TestCase
+from django.utils import timezone
 
 from accounts.models import Role, User
 from billing.models import Invoice
@@ -16,7 +17,7 @@ from integrations.whatsapp import WhatsAppError
 from landlords.models import Landlord, LandlordFortPesaCredential, OnboardingStatus, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
 from maintenance.models import MaintenanceTicket
-from properties.models import Property, Unit
+from properties.models import Property, Unit, UnitStatus
 
 from .models import EmailMessage, MessageDirection, NotificationTemplate, TemplateApprovalStatus, WhatsAppDeliveryStatus, WhatsAppMessage
 from .tasks import (
@@ -106,6 +107,82 @@ class ReportIssueTests(TestCase):
         self.assertEqual(MaintenanceTicket.objects.count(), 0)
         reply = WhatsAppMessage.objects.filter(direction=MessageDirection.OUTBOUND, phone_number="+254711900006").latest("created_at")
         self.assertIn("describe the issue", reply.body)
+
+
+class WhatsAppTenantOnboardingTests(TestCase):
+    def setUp(self):
+        self.landlord, self.prop, self.tenant, self.existing_lease = _build_tenant_chain(shortcode="800150")
+
+    def test_onboarding_marks_newly_leased_unit_occupied(self):
+        from .services import onboard_tenant_for_landlord
+
+        unit = Unit.objects.create(property=self.prop, label="C2")
+        onboard_tenant_for_landlord(
+            self.landlord,
+            f"Amy Tenant | +254711900151 | Msg Towers | C2 | 9000 | {date.today().isoformat()}",
+        )
+
+        unit.refresh_from_db()
+        self.assertEqual(unit.status, UnitStatus.OCCUPIED)
+
+    def test_onboarding_rejects_a_unit_with_another_active_lease(self):
+        from .services import InvalidOnboardingPayloadError, onboard_tenant_for_landlord
+
+        with self.assertRaises(InvalidOnboardingPayloadError):
+            onboard_tenant_for_landlord(
+                self.landlord,
+                f"Amy Tenant | +254711900152 | Msg Towers | C1 | 9000 | {date.today().isoformat()}",
+            )
+
+        self.assertEqual(Lease.objects.filter(unit=self.existing_lease.unit, status=LeaseStatus.ACTIVE).count(), 1)
+        self.assertFalse(User.objects.filter(phone_number="+254711900152").exists())
+
+    def test_onboarding_does_not_convert_a_different_user_role(self):
+        from .services import InvalidOnboardingPayloadError, onboard_tenant_for_landlord
+
+        User.objects.create_user(
+            username="caretaker-number", role=Role.CARETAKER, phone_number="+254711900153"
+        )
+
+        with self.assertRaises(InvalidOnboardingPayloadError):
+            onboard_tenant_for_landlord(
+                self.landlord,
+                f"Amy Tenant | +254711900153 | Msg Towers | C2 | 9000 | {date.today().isoformat()}",
+            )
+
+        self.assertEqual(User.objects.get(phone_number="+254711900153").role, Role.CARETAKER)
+
+    def test_onboarding_rejects_invalid_rent_and_inverted_dates(self):
+        from .services import InvalidOnboardingPayloadError, onboard_tenant_for_landlord
+
+        for rent in ("-1", "NaN"):
+            with self.subTest(rent=rent), self.assertRaises(InvalidOnboardingPayloadError):
+                onboard_tenant_for_landlord(
+                    self.landlord,
+                    f"Amy Tenant | +254711900154 | Msg Towers | C2 | {rent} | {date.today().isoformat()}",
+                )
+
+        with self.assertRaises(InvalidOnboardingPayloadError):
+            onboard_tenant_for_landlord(
+                self.landlord,
+                f"Amy Tenant | +254711900155 | Msg Towers | C2 | 9000 | 2027-01-02 | 2027-01-01",
+            )
+
+
+class WhatsAppTenantOffboardingTests(TestCase):
+    def test_offboarding_records_the_termination_date(self):
+        from .services import offboard_tenant_for_landlord
+
+        landlord, _prop, _tenant, lease = _build_tenant_chain(
+            shortcode="800160", tenant_phone="+254711900161"
+        )
+
+        result = offboard_tenant_for_landlord(landlord, "+254711900161")
+
+        lease.refresh_from_db()
+        self.assertTrue(result["ok"])
+        self.assertEqual(lease.status, LeaseStatus.TERMINATED)
+        self.assertEqual(lease.end_date, timezone.localdate())
 
 
 class PayRentIntentTests(TestCase):

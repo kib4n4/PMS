@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from celery import shared_task
 from django.db import transaction
@@ -24,14 +25,22 @@ def sweep_reseller_payouts():
     _check_platform_float(client)
 
     for reseller in Reseller.objects.all():
-        entries = FeeLedgerEntry.objects.filter(
-            reseller=reseller, disbursements__isnull=True, reseller_commission_amount__gt=0
-        )
-        total = sum(e.reseller_commission_amount for e in entries)
-        if total <= 0:
-            continue
-
         with transaction.atomic():
+            entries = list(
+                FeeLedgerEntry.objects.select_for_update()
+                .filter(
+                    reseller=reseller,
+                    disbursements__isnull=True,
+                    reseller_commission_amount__gt=0,
+                )
+                .distinct()
+            )
+            total = sum(
+                (entry.reseller_commission_amount for entry in entries), Decimal("0")
+            )
+            if total <= 0:
+                continue
+
             disbursement = Disbursement.objects.create(
                 recipient_type=DisbursementRecipientType.RESELLER,
                 reseller=reseller,

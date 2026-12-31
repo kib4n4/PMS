@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.core.exceptions import ValidationError
@@ -12,6 +13,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Role, User
+from billing.api_views import _can_access_invoice
 from integrations.fortpesa import FortPesaError, STKPushResult
 from landlords.models import Landlord, LandlordFortPesaCredential, OnboardingStatus, Organization
 from leasing.models import Lease, LeaseStatus, Tenant
@@ -20,7 +22,14 @@ from properties.models import Property, Unit
 
 from .models import FeeInvoice, FeeInvoiceStatus, FeeLedgerEntry, Invoice, InvoiceStatus, Payment, STKPushRequest, STKPushRequestStatus
 from .services import initiate_fee_invoice_payment
-from .tasks import _record_payment, _resolve_invoice, generate_fee_invoices, ingest_c2b_confirmation, ingest_stk_callback
+from .tasks import (
+    _previous_month_period,
+    _record_payment,
+    _resolve_invoice,
+    generate_fee_invoices,
+    ingest_c2b_confirmation,
+    ingest_stk_callback,
+)
 
 
 def _build_lease(rent_amount=10000, shortcode="174379", tenant_phone="+254711000001"):
@@ -55,6 +64,13 @@ def _build_invoice(lease, amount_due=10000, due_date=None):
         lease=lease, period_start=date.today().replace(day=1), period_end=date.today(),
         amount_due=amount_due, due_date=due_date or (date.today() + timedelta(days=5)),
     )
+
+
+class InvoiceDocumentAccessTests(TestCase):
+    def test_staff_admin_can_access_invoice_documents(self):
+        admin = User(username="billing-admin", role=Role.ADMIN)
+
+        self.assertTrue(_can_access_invoice(admin, SimpleNamespace()))
 
 
 class InvoiceModelTests(TestCase):
@@ -240,6 +256,31 @@ class IngestSTKCallbackTests(TestCase):
             merchant_request_id="mr_1", phone_number="+254711000001", amount=invoice.amount_due,
         )
 
+    @patch("billing.tasks.send_payment_receipt_email.delay")
+    def test_c2b_recorded_stk_payment_still_marks_request_successful(self, _mock_email):
+        credential, lease = _build_lease(rent_amount=8000, shortcode="500250")
+        invoice = _build_invoice(lease, amount_due=8000)
+        stk_request = self._make_stk_request(credential, invoice, checkout_id="ws_CO_C2B")
+        _record_payment(
+            invoice=invoice, credential=credential, amount=8000,
+            transaction_id="TXNC2BSTK", raw_payload={"source": "c2b"},
+        )
+
+        ingest_stk_callback({
+            "Body": {"stkCallback": {
+                "MerchantRequestID": "mr_1", "CheckoutRequestID": "ws_CO_C2B",
+                "ResultCode": 0, "ResultDesc": "Success",
+                "CallbackMetadata": {"Item": [
+                    {"Name": "Amount", "Value": 8000},
+                    {"Name": "MpesaReceiptNumber", "Value": "TXNC2BSTK"},
+                ]},
+            }}
+        })
+
+        stk_request.refresh_from_db()
+        self.assertEqual(stk_request.status, STKPushRequestStatus.SUCCESS)
+        self.assertEqual(Payment.objects.filter(mpesa_transaction_id="TXNC2BSTK").count(), 1)
+
     def test_successful_callback_records_payment(self):
         credential, lease = _build_lease(rent_amount=8000, shortcode="500300")
         invoice = _build_invoice(lease, amount_due=8000)
@@ -304,6 +345,12 @@ class IngestSTKCallbackTests(TestCase):
 
 
 class GenerateFeeInvoicesTests(TestCase):
+    def test_scheduled_default_covers_the_previous_full_calendar_month(self):
+        self.assertEqual(
+            _previous_month_period(date(2027, 1, 1)),
+            (date(2026, 12, 1), date(2026, 12, 31)),
+        )
+
     def test_rolls_up_uninvoiced_entries(self):
         credential, lease = _build_lease(rent_amount=10000, shortcode="500600")
         invoice = _build_invoice(lease, amount_due=10000)
@@ -312,7 +359,8 @@ class GenerateFeeInvoicesTests(TestCase):
             transaction_id="TXNROLLUP", raw_payload={},
         )
 
-        generate_fee_invoices()
+        today = timezone.localdate()
+        generate_fee_invoices(period_start=today, period_end=today)
 
         entry = FeeLedgerEntry.objects.get(payment__mpesa_transaction_id="TXNROLLUP")
         self.assertTrue(entry.invoiced)
@@ -328,7 +376,8 @@ class GenerateFeeInvoicesTests(TestCase):
                 transaction_id=f"TXNAGG{i}", raw_payload={},
             )
         # 5% of (1000+2000+3000) = 300
-        generate_fee_invoices()
+        today = timezone.localdate()
+        generate_fee_invoices(period_start=today, period_end=today)
         fee_invoice = credential.landlord.fee_invoices.get()
         self.assertEqual(fee_invoice.total_amount, Decimal("300.00"))
 

@@ -37,13 +37,41 @@ python manage.py test                     # full suite
 ## Running locally
 
 ```bash
-cp .env.example .env   # fill in POSTGRES_PASSWORD, DJANGO_SECRET_KEY at minimum
-docker compose up --build
+cp .env.example .env   # set POSTGRES_PASSWORD, DJANGO_SECRET_KEY, and CREDENTIAL_ENCRYPTION_KEY
+bash scripts/dev-compose.sh up -d --build
 ```
 
-Backend will be reachable inside the Docker network on `backend:8000`
-(host Nginx, not part of this compose file, handles public TLS
-termination and proxying per the design doc).
+The development launcher exports the host's LAN IP before Compose resolves
+the host/CORS allowlists. The frontend is available at
+`http://localhost:3000` or `http://<LAN_IP>:3000`; the backend is at
+`http://localhost:8000` or `http://<LAN_IP>:8000`. PostgreSQL and Redis are
+published on ports `5432` and `6379` on loopback only. You can set `LAN_IP` in
+the shell to override automatic detection. Use the production overlay below
+for the bundled edge proxy and TLS termination.
+
+## Production deployment
+
+Provision a TLS certificate directory containing `fullchain.pem` and
+`privkey.pem`, then set `TLS_CERT_DIR` to its absolute host path. The
+production Nginx proxy requires these files and redirects HTTP to HTTPS.
+Configure the `.env` used by Compose with strong values for `POSTGRES_PASSWORD`,
+`REDIS_PASSWORD`, `DJANGO_SECRET_KEY` (50+ random characters), `SESSION_SECRET`
+(32+ random characters), a valid Fernet `CREDENTIAL_ENCRYPTION_KEY`, and
+`FORTPESA_WEBHOOK_SECRET` (24+ random characters), plus `PUBLIC_BASE_URL`,
+`DJANGO_ALLOWED_HOSTS`, and an explicit HTTPS `CORS_ALLOWED_ORIGINS`
+allowlist. Production containers block startup unless their 10-point checks
+pass; the database isolation check runs after migrations.
+
+Do not deploy the production overlay until the migration history is reconciled
+with the current FortPesa credential model. Existing Daraja credential and
+payment data has no safe automatic mapping; the fail-closed production audit
+will reject startup while the current schema is incomplete.
+
+Start the production stack with:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
 
 ## One-time setup per environment (after `migrate`)
 

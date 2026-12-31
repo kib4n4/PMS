@@ -1,16 +1,18 @@
 # backend/accounts/views.py
 
 import logging
-import random
+import secrets
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -56,6 +58,8 @@ class LoginView(TokenObtainPairView):
 
     serializer_class = RoleTokenObtainPairSerializer
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
 
 
 class OTPRequestView(APIView):
@@ -70,6 +74,8 @@ class OTPRequestView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "otp"
 
     @extend_schema(
         summary="Request an OTP",
@@ -91,7 +97,7 @@ class OTPRequestView(APIView):
         code = None
         user = User.objects.filter(phone_number=phone_number).first()
         if user is not None:
-            code = f"{random.randint(0, 999999):06d}"
+            code = f"{secrets.randbelow(1_000_000):06d}"
             OTPRequest.objects.create(
                 phone_number=phone_number,
                 code_hash=make_password(code),
@@ -124,6 +130,8 @@ class OTPVerifyView(APIView):
     """POST /api/auth/otp/verify/ {"phone_number", "code"} — issues a JWT pair."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "otp"
 
     @extend_schema(
         summary="Verify an OTP and receive a JWT pair",
@@ -131,6 +139,7 @@ class OTPVerifyView(APIView):
         responses={200: _TokenPairSerializer},
         auth=[],
     )
+    @transaction.atomic
     def post(self, request):
         phone_number = str(request.data.get("phone_number", "")).strip()
         code = str(request.data.get("code", "")).strip()
@@ -142,7 +151,9 @@ class OTPVerifyView(APIView):
         invalid = Response({"detail": "Invalid or expired code."}, status=status.HTTP_400_BAD_REQUEST)
 
         otp = (
-            OTPRequest.objects.filter(phone_number=phone_number, consumed_at__isnull=True)
+            OTPRequest.objects.select_for_update().filter(
+                phone_number=phone_number, consumed_at__isnull=True
+            )
             .order_by("-created_at")
             .first()
         )

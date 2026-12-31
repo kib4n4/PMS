@@ -1,12 +1,12 @@
 # backend/billing/tasks.py
 
 import logging
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from celery import shared_task
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
 from django.utils import timezone
 
 from accounts.phone import normalize_msisdn
@@ -16,6 +16,12 @@ from landlords.models import LandlordFortPesaCredential
 logger = logging.getLogger(__name__)
 
 TWO_PLACES = Decimal("0.01")
+
+
+def _previous_month_period(today):
+    current_month_start = today.replace(day=1)
+    previous_month_end = current_month_start - timedelta(days=1)
+    return previous_month_end.replace(day=1), previous_month_end
 
 
 def _platform_fee_rate() -> Decimal:
@@ -172,7 +178,7 @@ def ingest_stk_callback(raw_payload: dict):
     is via CheckoutRequestID against the STKPushRequest we persisted at
     initiation time (billing/api_views.py).
     """
-    from billing.models import STKPushRequest, STKPushRequestStatus
+    from billing.models import Payment, STKPushRequest, STKPushRequestStatus
 
     stk_callback = (raw_payload.get("Body") or {}).get("stkCallback") or {}
     checkout_request_id = stk_callback.get("CheckoutRequestID")
@@ -231,7 +237,13 @@ def ingest_stk_callback(raw_payload: dict):
                 raw_payload=raw_payload,
                 checkout_request_id=checkout_request_id,
             )
-            success = payment is not None
+            payment_already_recorded = Payment.objects.filter(
+                mpesa_transaction_id=transaction_id,
+                invoice=stk_request.invoice,
+                landlord_credential=stk_request.landlord_credential,
+                amount=amount,
+            ).exists()
+            success = payment is not None or payment_already_recorded
 
         stk_request.status = STKPushRequestStatus.SUCCESS if success else STKPushRequestStatus.FAILED
         stk_request.result_description = result_desc
@@ -316,8 +328,12 @@ def generate_fee_invoices(period_start=None, period_end=None):
     from billing.models import FeeInvoice, FeeLedgerEntry
     from landlords.models import Landlord
 
-    period_start = period_start or timezone.now().replace(day=1).date()
-    period_end = period_end or timezone.now().date()
+    today = timezone.localdate()
+    if period_start is None and period_end is None:
+        period_start, period_end = _previous_month_period(today)
+    else:
+        period_start = period_start or today.replace(day=1)
+        period_end = period_end or today
 
     landlord_ids = (
         FeeLedgerEntry.objects.filter(
@@ -330,17 +346,19 @@ def generate_fee_invoices(period_start=None, period_end=None):
     )
 
     for landlord in Landlord.objects.filter(id__in=landlord_ids):
-        entries = FeeLedgerEntry.objects.filter(
-            payment__landlord_credential__landlord=landlord,
-            invoiced=False,
-            payment__received_at__date__gte=period_start,
-            payment__received_at__date__lte=period_end,
-        )
-        total = entries.aggregate(total=Sum("platform_fee_amount"))["total"] or Decimal("0")
-        if total <= 0:
-            continue
-
         with transaction.atomic():
+            entries = list(
+                FeeLedgerEntry.objects.select_for_update().filter(
+                    payment__landlord_credential__landlord=landlord,
+                    invoiced=False,
+                    payment__received_at__date__gte=period_start,
+                    payment__received_at__date__lte=period_end,
+                )
+            )
+            total = sum((entry.platform_fee_amount for entry in entries), Decimal("0"))
+            if total <= 0:
+                continue
+
             fee_invoice = FeeInvoice.objects.create(
                 landlord=landlord,
                 period_start=period_start,
@@ -348,7 +366,7 @@ def generate_fee_invoices(period_start=None, period_end=None):
                 total_amount=total,
             )
             fee_invoice.ledger_entries.set(entries)
-            entries.update(invoiced=True)
+            FeeLedgerEntry.objects.filter(pk__in=[entry.pk for entry in entries]).update(invoiced=True)
 
         logger.info("Generated FeeInvoice %s for landlord %s, total %s", fee_invoice.id, landlord, total)
 
@@ -389,8 +407,8 @@ def reconcile_landlord_transactions(landlord_credential_id: str, window_hours: i
             )
 
     logger.info(
-        "Reconciliation queried %s/%s recent payments for %s",
-        checked, recent_payments.count(), credential.shortcode,
+        "Reconciliation queried %s/%s recent payments for channel %s",
+        checked, recent_payments.count(), credential.channel_id,
     )
 
 

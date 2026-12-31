@@ -198,13 +198,18 @@ class ExternalLeaseListView(_LandlordScopedListView):
             return Lease.objects.none()
         qs = Lease.objects.filter(unit__property__landlord_id=landlord_id).select_related("unit", "tenant")
         window = self.request.query_params.get("ending_within")
-        if window:
+        if window is not None:
+            today = timezone.localdate()
             try:
                 days = int(window)
-            except ValueError:
-                raise ValidationError({"ending_within": "Must be a whole number of days."})
-            today = timezone.localdate()
+                if days < 0:
+                    raise ValueError
+                window_end = today + timedelta(days=days)
+            except (ValueError, OverflowError):
+                raise ValidationError(
+                    {"ending_within": "Must be a non-negative whole number of days within the supported date range."}
+                )
             qs = qs.filter(
-                end_date__gte=today, end_date__lte=today + timedelta(days=days)
+                end_date__gte=today, end_date__lte=window_end
             ).exclude(status=LeaseStatus.TERMINATED)
         return qs.order_by(F("end_date").asc(nulls_last=True))

@@ -9,17 +9,26 @@ import { NextRequest, NextResponse } from "next/server";
 const FALLBACK_KEY = crypto.randomBytes(32).toString("hex");
 const globalForSec = globalThis as unknown as {
   __makaoSessionSecret?: string;
-  __makaoRateBuckets?: Map<string, number[]>;
+  __makaoRateBuckets?: Map<string, { timestamps: number[]; expiresAt: number }>;
 };
 
+const MAX_RATE_LIMIT_BUCKETS = 10_000;
+
 export function getSessionSecret(): string {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
-    return process.env.SESSION_SECRET;
+  const configuredSecret = process.env.SESSION_SECRET;
+  const isProduction = process.env.APP_ENV === "production" || process.env.NODE_ENV === "production";
+  if (configuredSecret && configuredSecret.length >= 32 && !/^(dev|insecure|changeme)/i.test(configuredSecret)) {
+    return configuredSecret;
+  }
+  if (isProduction) {
+    throw new Error("SESSION_SECRET must be configured with at least 32 non-placeholder characters in production.");
   }
   if (!globalForSec.__makaoSessionSecret) {
     globalForSec.__makaoSessionSecret = FALLBACK_KEY;
   }
-  return globalForSec.__makaoSessionSecret;
+  const secret = globalForSec.__makaoSessionSecret ?? FALLBACK_KEY;
+  globalForSec.__makaoSessionSecret = secret;
+  return secret;
 }
 
 export function hmacSha256Hex(value: string, secret?: string): string {
@@ -36,32 +45,30 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/** Verifies Origin (or Referer) matches Host / X-Forwarded-Host on mutating cookie routes. */
+/** Verifies Origin (or Referer) matches the request's host and trusted proxy protocol. */
 export function verifySameOrigin(request: NextRequest): boolean {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
 
-  const expectedHost = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "").split(",")[0].trim().toLowerCase();
-  if (!expectedHost) return false;
+  const host = request.headers.get("host")?.trim().toLowerCase() || "";
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.trim().toLowerCase();
+  const protocol = forwardedProto || request.nextUrl.protocol.replace(":", "");
+  if (!host || host.includes(",") || !["http", "https"].includes(protocol)) return false;
 
-  const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      return new URL(origin).host.toLowerCase() === expectedHost;
-    } catch {
-      return false;
-    }
+  let expectedOrigin: string;
+  try {
+    expectedOrigin = new URL(`${protocol}://${host}`).origin;
+  } catch {
+    return false;
   }
-  const referer = request.headers.get("referer");
-  if (referer) {
-    try {
-      return new URL(referer).host.toLowerCase() === expectedHost;
-    } catch {
-      return false;
-    }
+
+  const originOrReferer = request.headers.get("origin") || request.headers.get("referer");
+  if (!originOrReferer) return false;
+  try {
+    return new URL(originOrReferer).origin === expectedOrigin;
+  } catch {
+    return false;
   }
-  // Allow same-origin requests carrying explicit custom header when Origin is stripped.
-  return request.headers.get("x-requested-with") === "XMLHttpRequest";
 }
 
 export function checkRateLimit(key: string, maxRequests: number, windowMs: number): { allowed: boolean; retryAfterSec: number } {
@@ -70,19 +77,33 @@ export function checkRateLimit(key: string, maxRequests: number, windowMs: numbe
   }
   const buckets = globalForSec.__makaoRateBuckets;
   const now = Date.now();
-  const prev = buckets.get(key) ?? [];
-  const active = prev.filter((ts) => now - ts < windowMs);
+  const prev = buckets.get(key);
+  const active = (prev?.timestamps ?? []).filter((ts) => now - ts < windowMs);
   if (active.length >= maxRequests) {
     const oldest = active[0];
+    buckets.set(key, { timestamps: active, expiresAt: active[active.length - 1] + windowMs });
     return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000)) };
   }
+
+  if (!prev && buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+    for (const [bucketKey, bucket] of buckets) {
+      if (bucket.expiresAt <= now) buckets.delete(bucketKey);
+    }
+    if (buckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+      const nextExpiry = Math.min(...Array.from(buckets.values(), (bucket) => bucket.expiresAt));
+      return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((nextExpiry - now) / 1000)) };
+    }
+  }
+
   active.push(now);
-  buckets.set(key, active);
+  buckets.set(key, { timestamps: active, expiresAt: now + windowMs });
   return { allowed: true, retryAfterSec: 0 };
 }
 
 export function clientKeyFromRequest(request: NextRequest, scope: string): string {
-  const ip = (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
+  // X-Real-IP is overwritten by the trusted edge proxy; never trust a client-supplied X-Forwarded-For chain.
+  const forwardedIp = request.headers.get("x-real-ip")?.trim() || "unknown";
+  const ip = forwardedIp.length <= 64 && !forwardedIp.includes(",") ? forwardedIp : "unknown";
   return `${scope}:${ip}`;
 }
 
@@ -132,75 +153,76 @@ export type SecurityCheckItem = {
 };
 
 export function evaluateAppSecurityBenchmark(isolationCheck: { ok: boolean; detail: string }) {
+  const unavailable = "Not verifiable in frontend-only mode; connect the Django security audit.";
   const checks: SecurityCheckItem[] = [
     {
-      id: "jwt_hmac_signing",
-      title: "HMAC-SHA256 Signed Sessions",
-      passed: true,
-      detail: "Tokens are signed with HMAC-SHA256 and verified in constant time (timingSafeEqual).",
-      scope: "app",
-    },
-    {
-      id: "httponly_cookies",
-      title: "HttpOnly Cookie Storage",
-      passed: true,
-      detail: "Auth tokens live exclusively in HttpOnly cookies — never in localStorage or sessionStorage.",
-      scope: "app",
-    },
-    {
-      id: "csrf_same_origin",
-      title: "CSRF Same-Origin Verification",
-      passed: true,
-      detail: "Mutating cookie-authenticated API routes enforce matching Origin / Host headers.",
-      scope: "app",
-    },
-    {
-      id: "rbac_server_enforcement",
-      title: "Server-Side RBAC Enforcement",
-      passed: true,
-      detail: "Admin, landlord, KRA, and billing routes enforce caller role on the server.",
-      scope: "app",
-    },
-    {
-      id: "rate_limiting",
-      title: "Auth & API Rate Limiting",
-      passed: true,
-      detail: "Sliding-window throttles protect login, OTP, and mutation endpoints from brute force.",
-      scope: "app",
-    },
-    {
-      id: "fortpesa_hmac_ssrf",
-      title: "FortPesa HMAC & SSRF Guard",
-      passed: true,
-      detail: "Webhooks fail closed (403) without valid HMAC-SHA256; outbound URLs pinned to https://fortpesa.co.ke.",
-      scope: "app",
-    },
-    {
-      id: "security_headers",
-      title: "Hardened HTTP Security Headers",
-      passed: true,
-      detail: "HSTS, nosniff, Referrer-Policy, Permissions-Policy, and CSP active on every response.",
+      id: "secret_key",
+      title: "Strong Secret Key",
+      passed: false,
+      detail: unavailable,
       scope: "runtime",
     },
     {
-      id: "credential_encryption",
-      title: "Field-Level Secret Encryption",
-      passed: true,
-      detail: "Django backend encrypts FortPesa API keys & webhook secrets with Fernet (dev fallback blocked in prod).",
+      id: "encryption_key",
+      title: "Field-Level Encryption Key",
+      passed: false,
+      detail: unavailable,
       scope: "runtime",
     },
     {
-      id: "one_to_one_isolation",
+      id: "debug_off",
+      title: "Debug Mode Disabled",
+      passed: false,
+      detail: unavailable,
+      scope: "runtime",
+    },
+    {
+      id: "allowed_hosts",
+      title: "Explicit Allowed Hosts",
+      passed: false,
+      detail: unavailable,
+      scope: "runtime",
+    },
+    {
+      id: "https_hsts",
+      title: "HTTPS & HSTS Enforcement",
+      passed: false,
+      detail: unavailable,
+      scope: "runtime",
+    },
+    {
+      id: "cookies_headers",
+      title: "Hardened Cookies & Headers",
+      passed: false,
+      detail: unavailable,
+      scope: "runtime",
+    },
+    {
+      id: "cors_strict",
+      title: "Strict CORS Allowlist",
+      passed: false,
+      detail: unavailable,
+      scope: "runtime",
+    },
+    {
+      id: "rate_limit_docs",
+      title: "API Rate Limiting & Docs Gate",
+      passed: false,
+      detail: unavailable,
+      scope: "app",
+    },
+    {
+      id: "tenant_isolation",
       title: "1:1 Landlord / WhatsApp / FortPesa",
       passed: isolationCheck.ok,
       detail: isolationCheck.detail,
       scope: "isolation",
     },
     {
-      id: "docker_startup_gate",
-      title: "Docker 10/10 Startup Gate",
-      passed: true,
-      detail: "Production Dockerfiles run non-root, read-only, cap_drop ALL, and block startup if score < 10/10.",
+      id: "runtime_hardening",
+      title: "Non-Root & Password Policy",
+      passed: false,
+      detail: unavailable,
       scope: "docker",
     },
   ];

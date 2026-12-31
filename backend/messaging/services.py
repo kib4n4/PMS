@@ -6,6 +6,9 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
 from accounts.models import Role, User
 from accounts.phone import normalize_msisdn
 from billing.models import Invoice, InvoiceStatus, PaymentChannel
@@ -19,7 +22,7 @@ from billing.services import (
 from integrations.fortpesa import FortPesaError
 from landlords.models import Landlord
 from leasing.models import Lease, LeaseStatus, Tenant
-from properties.models import Property, Unit
+from properties.models import Property, Unit, UnitStatus
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +105,7 @@ def _split_onboarding_payload(payload: str) -> list[str]:
     return pieces
 
 
+@transaction.atomic
 def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
     """Create a tenant + lease for a landlord from a WhatsApp message.
 
@@ -122,6 +126,8 @@ def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
         rent_amount = Decimal(chunks[4])
     except InvalidOperation as exc:
         raise InvalidOnboardingPayloadError("Rent must be a valid number.") from exc
+    if not rent_amount.is_finite() or rent_amount < 0:
+        raise InvalidOnboardingPayloadError("Rent must be a finite, nonnegative amount.")
 
     try:
         start_date = date.fromisoformat(chunks[5])
@@ -134,6 +140,8 @@ def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
             end_date = date.fromisoformat(chunks[6])
         except ValueError as exc:
             raise InvalidOnboardingPayloadError("End date must be in YYYY-MM-DD format.") from exc
+    if end_date is not None and end_date < start_date:
+        raise InvalidOnboardingPayloadError("End date cannot be before the start date.")
 
     property_obj = landlord.properties.filter(name__iexact=property_name).first()
     if property_obj is None:
@@ -142,20 +150,24 @@ def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
     unit = property_obj.units.filter(label__iexact=unit_label).first()
     if unit is None:
         unit = Unit.objects.create(property=property_obj, label=unit_label, status="vacant")
+    unit = Unit.objects.select_for_update().get(pk=unit.pk)
+
+    active_lease = Lease.objects.filter(unit=unit, status=LeaseStatus.ACTIVE).first()
+    if active_lease and active_lease.tenant.user.phone_number != phone_number:
+        raise InvalidOnboardingPayloadError(f"Unit '{unit_label}' already has an active lease.")
 
     user, _ = User.objects.get_or_create(
-        username=f"tenant-{phone_number.replace('+', '').replace(' ', '')}",
+        phone_number=phone_number,
         defaults={
-            "phone_number": phone_number,
+            "username": f"tenant-{phone_number.replace('+', '').replace(' ', '')}",
             "role": Role.TENANT,
             "is_phone_verified": True,
         },
     )
-    if not user.phone_number:
-        user.phone_number = phone_number
-        user.role = Role.TENANT
-        user.is_phone_verified = True
-        user.save(update_fields=["phone_number", "role", "is_phone_verified"])
+    if user.role != Role.TENANT:
+        raise InvalidOnboardingPayloadError(
+            "This phone number is already registered under a different role."
+        )
 
     tenant, _ = Tenant.objects.get_or_create(
         user=user,
@@ -173,16 +185,25 @@ def onboard_tenant_for_landlord(landlord: Landlord, payload: str) -> dict:
         active_lease.save(update_fields=["rent_amount", "billing_day", "start_date", "end_date"])
         lease = active_lease
     else:
-        lease = Lease.objects.create(
-            unit=unit,
-            tenant=tenant,
-            rent_amount=rent_amount,
-            billing_day=1,
-            deposit_amount=0,
-            status=LeaseStatus.ACTIVE,
-            start_date=start_date,
-            end_date=end_date,
-        )
+        try:
+            with transaction.atomic():
+                lease = Lease.objects.create(
+                    unit=unit,
+                    tenant=tenant,
+                    rent_amount=rent_amount,
+                    billing_day=1,
+                    deposit_amount=0,
+                    status=LeaseStatus.ACTIVE,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+        except IntegrityError as exc:
+            raise InvalidOnboardingPayloadError(
+                f"Unit '{unit_label}' already has an active lease."
+            ) from exc
+
+    unit.status = UnitStatus.OCCUPIED
+    unit.save(update_fields=["status"])
 
     return {
         "ok": True,
@@ -223,7 +244,8 @@ def offboard_tenant_for_landlord(landlord: Landlord, phone_or_unit: str) -> dict
         return {"ok": False, "reason": "no_active_lease"}
 
     lease.status = LeaseStatus.TERMINATED
-    lease.save(update_fields=["status"])
+    lease.end_date = timezone.localdate()
+    lease.save(update_fields=["status", "end_date"])
 
     unit = lease.unit
     unit.status = "vacant"

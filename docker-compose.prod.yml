@@ -2,7 +2,7 @@
 # - Mandatory 10/10 startup security-score gate before backend & frontend boot
 # - Redis password authentication
 # - Read-only filesystems, dropped Linux capabilities, no-new-privileges
-# - Nginx reverse proxy with strict rate limiting & security headers
+# - TLS termination, trusted client-IP headers, rate limiting & security headers at Nginx
 # Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 services:
@@ -24,6 +24,11 @@ services:
       APP_ENV: production
       DJANGO_DEBUG: "false"
       SECURITY_MIN_SCORE: "10"
+    entrypoint: ["sh", "-c"]
+    command: >-
+      python manage.py migrate --noinput &&
+      python manage.py seed_periodic_tasks &&
+      python manage.py security_audit --require-score 10
 
   backend:
     environment:
@@ -88,18 +93,24 @@ services:
       - no-new-privileges:true
 
   nginx:
-    image: nginx:1.27-alpine
+    image: nginx:1.30.9-alpine
     restart: unless-stopped
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - "${TLS_CERT_DIR:?set TLS_CERT_DIR to a directory with fullchain.pem and privkey.pem}:/etc/nginx/tls:ro"
     depends_on:
       frontend:
         condition: service_healthy
       backend:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     cap_drop:
       - ALL
     cap_add:
